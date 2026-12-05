@@ -18,7 +18,7 @@ Tick items off as they're finished; add new ones as they come up.
 - [x] Install Rust (rustup) — done by user; cargo/rustc 1.100.0
 - [x] Convert CRLF to LF in leaf, spine, and plane templates
 - [x] Strip IS-IS lines from leaf, spine, and plane templates (saved in
-      templates/pod|plane/isis-config.conf for stage 4)
+      tests/fixtures/isis-pod.conf and isis-plane.conf)
 - [x] Move the current full templates to tests/fixtures/ (originals removed)
 - [x] `git init` (branch main, .gitignore for target/ and lab/)
 - [x] Add git remote (origin = github.com/riw777/topobuild, initial commit pushed)
@@ -29,16 +29,17 @@ Tick items off as they're finished; add new ones as they come up.
       templates/ and writes build/ inside it (see docs/lab-format.md)
 - [x] Define the lab folder layout (docs/lab-format.md)
 - [ ] Refuse lab names other than letters, digits, `-`, `_`
-- [ ] Example lab in this repo (e.g. examples/baseline/) from the fixtures;
-      move daemons.txt and vtysh.conf into it, delete the top-level copies
+- [x] Move daemons.txt and vtysh.conf into examples/baseline/templates/
+- [ ] Example lab examples/baseline/: write leaf/spine/plane .j2 (stage 1c);
+      tests build it and compare against tests/fixtures/
 - [ ] Templates get raw IDs (pod, spine, plane, leaf, device id) and do
       their own arithmetic; no policy (e.g. AS numbers) computed in Rust
 - [ ] Templates get each node's name and IDs, so a lab can single out one
-      router (`{% if name == "lf3-2" %}`)
+      router (`{% if name == "le0302" %}`)
 - [ ] minijinja strict undefined: fail the build on unknown variables
 
-- [ ] 1a. Crate skeleton
-- [ ] 1a. Sizing: pods (2–32) -> minimum planes, with unit tests
+- [x] 1a. Crate skeleton
+- [x] 1a. Sizing: pods (2–32) -> minimum planes, with unit tests
 - [ ] 1b. Data model: nodes (name, IDs, loopbacks)
 - [ ] 1b. Data model: links (ports, peer, peer port, addresses)
 - [ ] 1b. Unit tests against definitions.txt and pod-template.yaml wiring
@@ -72,8 +73,8 @@ Tick items off as they're finished; add new ones as they come up.
 ## Stage 4 — routing (second set of scripts)
 
 - [ ] User to specify the three routing protocol options
-- [ ] Bring back IS-IS templates (pod and plane); then delete
-      templates/pod/ and templates/plane/
+- [ ] Bring back IS-IS config (reference: tests/fixtures/isis-pod.conf,
+      isis-plane.conf)
 - [ ] BGP: AS numbering from definitions.txt, buildable more than one way
       (unique AS per spine vs. one AS for all spines in a pod) — done in
       templates, not in Rust
@@ -84,6 +85,14 @@ Tick items off as they're finished; add new ones as they come up.
 - [ ] Workloads script: adds workload hosts for various kinds of tests
       (decide count per leaf, leaf ports eth17–32, numbering from 65 —
       more than 35 per pod overflows 2 digits)
+- [ ] Workload type: route generator (FRR with sharpd + a routing
+      protocol), peering with its leaf over a workload port
+- [ ] Leaf templates: peering on workload ports (needs to know which ports
+      have workloads attached)
+- [ ] Post-deploy route injection step (`sharp install routes ...` via
+      docker/containerlab exec; runtime only, lost on restart)
+- [ ] Document the no-tool-change alternative: `sharpd=yes` in the lab's
+      daemons and `redistribute sharp` on chosen leaves in leaf.conf.j2
 - [ ] 64-port device support
 - [ ] Oversubscription other than 1:1
 - [ ] Per-lab settings file (lab.yaml) passed to templates
