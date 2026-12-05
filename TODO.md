@@ -25,8 +25,17 @@ Tick items off as they're finished; add new ones as they come up.
 
 ## Stage 1 — FRR configuration generation (Rust)
 
-- [ ] Let the build take a template directory (e.g. `--templates labs/01`),
-      so each lab can have its own base config without script changes
+- [ ] Build takes a lab folder (`topobuild path/to/lab --pods N`), reads
+      templates/ and writes build/ inside it (see docs/lab-format.md)
+- [x] Define the lab folder layout (docs/lab-format.md)
+- [ ] Refuse lab names other than letters, digits, `-`, `_`
+- [ ] Example lab in this repo (e.g. examples/baseline/) from the fixtures;
+      move daemons.txt and vtysh.conf into it, delete the top-level copies
+- [ ] Templates get raw IDs (pod, spine, plane, leaf, device id) and do
+      their own arithmetic; no policy (e.g. AS numbers) computed in Rust
+- [ ] Templates get each node's name and IDs, so a lab can single out one
+      router (`{% if name == "lf3-2" %}`)
+- [ ] minijinja strict undefined: fail the build on unknown variables
 
 - [ ] 1a. Crate skeleton
 - [ ] 1a. Sizing: pods (2–32) -> minimum planes, with unit tests
@@ -44,6 +53,7 @@ Tick items off as they're finished; add new ones as they come up.
 
 - [ ] Topology template (minijinja): nodes, groups, links, management network
 - [ ] Groups: kind, FRR image, binds for frr.conf, daemons, vtysh.conf
+- [ ] Take daemons and vtysh.conf from the lab's templates/, not the top level
 - [ ] Management network: 10.99.0.0/16, 3fff:99:99::/48
 - [ ] Check against pod-template.yaml wiring
 - [ ] User review and sign-off on stage 2
@@ -51,6 +61,7 @@ Tick items off as they're finished; add new ones as they come up.
 ## Stage 3 — build command and containerlab deploy
 
 - [ ] Single build command calling the config and YAML modules
+- [ ] Don't wipe build/ while the lab is deployed (refuse, or destroy first)
 - [ ] Pull an FRR image
 - [ ] Confirm containerlab accepts `eth01`-style interface names
 - [ ] Deploy a small topology (2 pods, 80 routers)
@@ -64,7 +75,8 @@ Tick items off as they're finished; add new ones as they come up.
 - [ ] Bring back IS-IS templates (pod and plane); then delete
       templates/pod/ and templates/plane/
 - [ ] BGP: AS numbering from definitions.txt, buildable more than one way
-      (unique AS per spine vs. one AS for all spines in a pod)
+      (unique AS per spine vs. one AS for all spines in a pod) — done in
+      templates, not in Rust
 - [ ] (details to be added)
 
 ## Later / maybe
@@ -74,4 +86,6 @@ Tick items off as they're finished; add new ones as they come up.
       more than 35 per pod overflows 2 digits)
 - [ ] 64-port device support
 - [ ] Oversubscription other than 1:1
+- [ ] Per-lab settings file (lab.yaml) passed to templates
+- [ ] Shared base templates with per-lab overrides
 - [ ] Parallel links (fewer than 16 routers per plane)

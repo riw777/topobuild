@@ -1,4 +1,4 @@
 /target/
-/lab/
+build/
 *.swp
 WORKLOG.md
