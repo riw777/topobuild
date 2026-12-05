@@ -5,8 +5,8 @@ the generator's output is checked against. They are not used to generate
 anything.
 
 Changes from the originals: CRLF converted to LF, IS-IS lines removed
-(saved in templates/pod/isis-config.conf and templates/plane/isis-config.conf
-for the routing stage).
+and saved in isis-pod.conf (leaf and spine) and isis-plane.conf, as
+reference for the routing stage. The IS-IS files are not used by tests.
 
 They describe a 4-plane build (pods 5–8). Placeholders:
 
