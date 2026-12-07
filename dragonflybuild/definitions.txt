@@ -1,0 +1,169 @@
+Written in the same form as the butterfly's and rail's definitions.txt;
+where nothing is said, their rules hold (counting from 1, padding, /64
+links, IPv6-only links, the lab's /24 block). Agreed 2026-12-07.
+
+==
+What it Builds
+
+A dragonfly (Kim, Dally, Scott and Abts, ISCA 2008): groups of routers,
+every router in a group linked to every other (the local mesh), and
+each router with a few global links to routers in other groups. Any
+router reaches any other in at most three hops: local, global, local.
+
+Every router is an FRR node and the edge of the fabric: there are no
+hosts in the first version (as in railbuild), so every router is
+checked. Hosts on every router can come later as workloads.
+
+What a lab can show: minimal routing only (BGP and IS-IS don't do the
+dragonfly's usual adaptive or Valiant routing), so the interest is the
+control plane: what happens when the one global link between two groups
+fails, and how routing policy keeps paths minimal.
+
+==
+Definitions
+
+router (role router)
+ the only role. its number in its group, 1-a
+
+group
+ a routers, fully meshed. groups are joined only by global links
+
+local link (class local)
+ between two routers of the same group; every pair has one
+
+global link (class global)
+ between routers of different groups; each pair of groups has at most
+ one
+
+==
+Sizing
+
+settings (lab.yaml)
+ routers_per_group   2-16      a
+ global_per_router   1-8       h: global ports per router
+ groups              2 to a x h + 1   (default: a x h + 1, which gives
+                     every pair of groups exactly one global link)
+
+with fewer groups than a x h + 1, each group still has one link to
+every other group, and the routers' last global ports are left unused
+
+counts (G groups)
+ routers       G x a
+ local links   G x a x (a - 1) / 2
+ global links  G x (G - 1) / 2
+
+ports in use
+ router        a - 1 local + h global (the last few unused when
+               G < a x h + 1); at most 64
+
+the balanced dragonfly has a = 2h. examples, with the default groups:
+
+ a  h   groups  routers  local links  global links
+ 4  1        5       20           30            10
+ 4  2        9       36           54            36
+ 6  3       19      114          285           171
+ 8  2       17      136          476           136
+ 8  4       33      264          924           528
+
+labs are meant to stay around 256 routers: build warns above 512 and
+refuses above 1280, as railbuild does. groups go to 99 (two digits)
+
+==
+Names and Device IDs
+
+router
+dr[group][number]: both padded to two
+ example: group 1 router 3 = dr0103
+ device id: 0103
+
+labels (containerlab, routers.json)
+ role (router), group
+
+==
+Wiring
+
+local links (class local)
+ on router x, the link to router y uses port y when y < x, else y - 1
+ (ports 1 to a - 1, in the other router's order; as rail's server
+ links)
+ example (a = 4): dr0101 eth01 <-> dr0102 eth01
+                  dr0101 eth03 <-> dr0104 eth01
+
+global links (class global)
+ group i's global ports are numbered k = 0 .. a x h - 1, router by
+ router: global port k is router (k / h) + 1's port a + (k mod h)
+ global port k of group i goes to group ((i - 1 + k + 1) mod G) + 1,
+ for k = 0 .. G - 2 (the rest are unused); there it is global port
+ G - 2 - k. so group i's routers link to groups i + 1, i + 2, ... in
+ turn, wrapping round
+ example (a = 4, h = 2, G = 9):
+   group 1 global port 0 = dr0101 eth04 <-> group 2 global port 7
+                                            = dr0204 eth05
+   group 1 global port 3 = dr0102 eth05 <-> group 5 global port 4
+                                            = dr0503 eth04
+
+==
+IP Addresses
+
+kinds (the second group's low 8 bits, as in the butterfly)
+ 1 local links, 2 global links, 10 router loopbacks, 99 management
+
+local link
+3fff:1:[group]:[lower number][higher number]::[local number]/64 (group padded to two)
+ example: dr0101 eth03 <-> dr0104 eth01
+   dr0101  3fff:1:01:0104::1/64
+   dr0104  3fff:1:01:0104::4/64
+
+global link
+3fff:2:[lower group][higher group]::[local device id]/64
+ example: dr0101 eth04 <-> dr0204 eth05
+   dr0101  3fff:2:0102::0101/64
+   dr0204  3fff:2:0102::0204/64
+ (one link per pair of groups, so the pair names the link)
+
+router loopback
+10.10.[group].[number]/32
+3fff:10:10:[device id]::[device id]/128
+ example: dr0103  10.10.1.3/32, 3fff:10:10:0103::0103/128
+
+==
+Bring-up Order (plan.json)
+
+for each group (part group N):
+ local: its routers, local links only
+ uplinks: its routers' global links (phase uplinks), joining it to the
+ groups before it
+
+so `--only group2` brings up one group, `--no-uplinks` leaves the groups
+unjoined, and routing clear goes one group at a time, the last first.
+routing apply's check asks every router for a route to every loopback.
+watched after each step: the first and last router
+
+==
+AS Numbers and the Routing Sets
+
+dotted form, as the other tools
+ group     65005.[group]00          group 1 -> 65005.100
+
+starter sets
+ isis           IS-IS only, level 2, point-to-point links
+ ebgp-minimal   each group one AS: iBGP on the local mesh (already a
+                full mesh, so no route reflectors; next-hop-self toward
+                the group), eBGP on the global links. each router
+                advertises on its global links only its own group's
+                routes (^$): no path crosses more than one global link.
+                minimal routing only, as the dragonfly paper assumes;
+                when the one link between two groups fails, they lose
+                each other
+
+knobs as in the other tools: ipv4_loopbacks, bmp/bmp_monitor (only
+with workloads)
+
+==
+Not here (for later)
+ hosts (workloads on every router)
+ other global link arrangements (absolute, circulant): one is enough to
+ start
+ adaptive or Valiant routing (not what BGP or IS-IS do)
+ eBGP sets that let paths cross more than one global link (an AS per
+ router, or no filter on the global links): path hunting

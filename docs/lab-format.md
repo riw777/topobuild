@@ -4,7 +4,8 @@ Reference for what's in a lab folder, whichever program builds it. For
 the commands that create, build and deploy labs, see [usage.md](usage.md).
 What depends on the kind of topology (its own settings, router roles and
 template variables, the starter's routing sets, workloads) is in
-[butterflybuild.md](butterflybuild.md) and [railbuild.md](railbuild.md).
+[butterflybuild.md](butterflybuild.md), [railbuild.md](railbuild.md) and
+[dragonflybuild.md](dragonflybuild.md).
 
 A lab is one self-contained folder: its settings, the templates for the
 routers' base configuration, and everything the build generates from them.
@@ -14,7 +15,8 @@ purpose, means editing the lab's templates, never the program.
 ## Layout
 
 A butterfly lab (`butterflybuild`); a rail lab has `fabric.conf.j2`
-instead of `plane.conf.j2`, and no workloads:
+instead of `plane.conf.j2`, and no workloads; a dragonfly lab has
+`router.conf.j2` in place of the three role templates, and no workloads:
 
     my-lab/
       lab.yaml               settings (required; `new` writes it)
@@ -73,13 +75,14 @@ The folder name is the lab name, and is also the containerlab lab name.
 `new` writes this with the defaults and a comment on each setting.
 Unknown settings are an error when building, so a typo is caught. These
 are the same for every kind of topology; each program adds its own (a
-butterfly's `pods`, a rail lab's sizes: see
-[butterflybuild.md](butterflybuild.md#settings) and
-[railbuild.md](railbuild.md#settings)).
+butterfly's `pods`, a rail or dragonfly lab's sizes: see
+[butterflybuild.md](butterflybuild.md#settings),
+[railbuild.md](railbuild.md#settings) and
+[dragonflybuild.md](dragonflybuild.md#settings)).
 
 | Setting       | Default                        | Meaning |
 |---------------|--------------------------------|---------|
-| `topology`    | `butterfly` or `rail`          | kind of topology, which says the program that builds it: `butterflybuild` builds `butterfly`, `railbuild` builds `rail`; `build` refuses a lab of another kind |
+| `topology`    | `butterfly`, `rail` or `dragonfly` | kind of topology, which says the program that builds it: `butterflybuild` builds `butterfly`, `railbuild` builds `rail`, `dragonflybuild` builds `dragonfly`; `build` refuses a lab of another kind |
 | `image`       | `quay.io/frrouting/frr:10.7.1` | FRR container image for every router |
 | `ipv6_prefix` | `3fff::/24`                    | IPv6 block for all the lab's addresses: any /24 or larger (only its first /24 is used) |
 | `mgmt_ipv4`   | `10.99.0.0/16`                 | IPv4 subnet of the management network, /8 to /22 |
@@ -126,7 +129,7 @@ is built.
 
 | File               | Used for |
 |--------------------|----------|
-| `<role>.conf.j2`   | frr.conf template for every router of that role: `leaf`, `spine`, `plane` in a butterfly lab, `leaf`, `spine`, `fabric` in a rail lab |
+| `<role>.conf.j2`   | frr.conf template for every router of that role: `leaf`, `spine`, `plane` in a butterfly lab, `leaf`, `spine`, `fabric` in a rail lab, `router` in a dragonfly lab |
 | `daemons`          | FRR daemons file, the same for all routers |
 | `vtysh.conf`       | vtysh.conf, the same for all routers |
 
@@ -169,8 +172,9 @@ stops the build with an error naming the template, router and line.
 ### The router being rendered
 
 Every router has these; each kind of topology adds its own (a pod, a
-rail, ...): see [butterflybuild.md](butterflybuild.md#template-variables)
-and [railbuild.md](railbuild.md#template-variables).
+rail, ...): see [butterflybuild.md](butterflybuild.md#template-variables),
+[railbuild.md](railbuild.md#template-variables) and
+[dragonflybuild.md](dragonflybuild.md#template-variables).
 
 | Variable      | Example                  | Meaning                                         |
 |---------------|--------------------------|-------------------------------------------------|
@@ -189,7 +193,7 @@ form is needed.
 
 `ipv6_prefix` (the lab's IPv6 block, from lab.yaml), and the topology's
 own: a butterfly's `pods`, `planes` and `spines_per_plane`; a rail lab's
-sizes and `variant`.
+sizes and `variant`; a dragonfly lab's sizes.
 
 ### Each entry in `interfaces`
 
@@ -205,7 +209,7 @@ Only links to other routers are listed.
 | `peer_port`      | `1`                      | port number at the other end           |
 | `peer_interface` | `eth01`                  | interface name at the other end        |
 | `peer_ipv6`      | `3fff:2:0133:0101::0101` | other end's address, no prefix length  |
-| `class`          | `inside`                 | the link's class, which says which step of `routing apply` brings it up: a butterfly's `inside`, `uplink`; a rail lab's `rail`, `uplink`, `server` |
+| `class`          | `inside`                 | the link's class, which says which step of `routing apply` brings it up: a butterfly's `inside`, `uplink`; a rail lab's `rail`, `uplink`, `server`; a dragonfly lab's `local`, `global` |
 
 ### Filters and whitespace
 
@@ -246,7 +250,8 @@ Routers boot with only their base config (interfaces and loopbacks, from
 `templates/`). Routing is added afterwards, to the running lab, from
 *routing sets*. Each set is a folder in `routing/`; the starters include
 some (see [butterflybuild.md](butterflybuild.md#routing-sets-in-the-baseline-starter)
-and [railbuild.md](railbuild.md#routing-sets-in-the-baseline-starter)),
+[railbuild.md](railbuild.md#routing-sets-in-the-baseline-starter) and
+[dragonflybuild.md](dragonflybuild.md#routing-sets-in-the-baseline-starter)),
 and you can copy one and change it to make a better (or worse) variant.
 
 Peering in the starters' BGP sets is IPv6 only, and IS-IS never carries
@@ -318,7 +323,8 @@ connected to, such as overlay peers.
 [usage.md](usage.md#butterflybuild-routing-apply-lab-set-options)). In a
 part's first step some routers run routing on some of their links only
 (a butterfly pod's spines toward the leaves, a rail group's rail switches
-toward the NICs), and their links up to the fabric join in the next step.
+toward the NICs, a dragonfly group's routers inside the group), and
+their links up to the fabric (or to other groups) join in the next step.
 Each interface has `active` to say which links are on in the current
 step, so loop over links with
 
@@ -385,8 +391,9 @@ Generated by the program, not from a lab template:
   kind's `logs:` folder, if any, from `../logs/workloads/<workload>`;
 - every node has labels saying what it is: `role`, and others that
   depend on the topology (a butterfly's `pod` or `plane`; a rail lab's
-  `group`, `server`, `rail`, `plane`; see [butterflybuild.md](butterflybuild.md)
-  and [railbuild.md](railbuild.md)). containerlab copies them into its
+  `group`, `server`, `rail`, `plane`; a dragonfly's `group`; see
+  [butterflybuild.md](butterflybuild.md), [railbuild.md](railbuild.md)
+  and [dragonflybuild.md](dragonflybuild.md)). containerlab copies them into its
   `clab-<lab>/topology-data.json` and onto the containers
   (`docker ps --filter label=pod=2`); [labexec](labexec.md) picks nodes
   by them;
@@ -406,7 +413,7 @@ plus these:
 | `container` | `clab-mylab-le0101`       | Docker container name, for `docker exec` |
 | `config`    | `configs/le0101/frr.conf` | the base config it boots with, relative to `build/` |
 | `labels`    | `{"pod": "1", "role": "leaf"}` | the labels on its container (see topology.clab.yaml) |
-| `checked`   | `true`                    | the check at the end of `routing apply` asks it for a route to every loopback (the leaves; in a rail lab, the NICs) |
+| `checked`   | `true`                    | the check at the end of `routing apply` asks it for a route to every loopback (the leaves; in a rail lab, the NICs; in a dragonfly lab, every router) |
 
 Each router also has `workload_ports` (see
 [butterflybuild.md](butterflybuild.md#workloads)), an empty list where
@@ -419,7 +426,8 @@ At the top, beside `routers`, are the lab's settings: `format` (the
 file's layout version, currently 1; it goes up only when a field is
 removed or changes meaning), `lab`, `topology`, `ipv6_prefix`, `image`,
 `management`, and the topology's own (a butterfly's `pods`, `planes`,
-`spines_per_plane`; a rail lab's sizes and `variant`).
+`spines_per_plane`; a rail lab's sizes and `variant`; a dragonfly lab's
+sizes).
 
 The addresses in it (`loopback_v6`, `loopback_v4`, `workload_prefix`, and
 each interface's `ipv6` and `peer_ipv6`) come from the addressing plan in
@@ -474,9 +482,10 @@ The file is about 1 MB for 2 pods and 18 MB for 32.
 The steps `routing apply` takes, in order, decided by the topology when
 the lab is built (`routing plan` shows them). Each step names its part
 of the lab (a butterfly's `planes`, or `pod` with a number; a rail
-lab's `fabric`, or `group` with a number), which `--only` picks; its
-phase (a butterfly's `inside`, a rail lab's `rails`, and `uplinks` in
-both; `--no-uplinks` leaves out `uplinks`);
+lab's `fabric`, or `group` with a number; a dragonfly lab's `group` with
+a number), which `--only` picks; its phase (a butterfly's `inside`, a
+rail lab's `rails`, a dragonfly lab's `local`, and `uplinks` in all
+three; `--no-uplinks` leaves out `uplinks`);
 and each router in it with the links that get routing: `"all"`, or a
 list of link classes (each interface's `class` in routers.json).
 `watch` lists the routers asked for route counts after every step.

@@ -1,0 +1,25 @@
+# Routing set: IS-IS only. Applied to a running lab with
+# `dragonflybuild routing apply <lab> isis` (or rendered for a look first with
+# `dragonflybuild routing render <lab> isis`).
+#
+# Level 2 only, point-to-point links, IPv6, on every link: the local
+# meshes and the global links. IS-IS finds the minimal paths (at most
+# local, global, local) by itself.
+
+description: IS-IS only, level 2, point-to-point links, IPv6
+
+# FRR daemons this set needs running on every router.
+needs: [isisd]
+
+# Seconds `routing apply` waits with nothing changing before it counts a
+# step as settled (longer than FRR's default 30 s LSP generation interval).
+quiet: 40
+
+# Knobs. Templates read them as vars.<name>; override one for a single
+# run with --var name=value.
+vars:
+  # Advertise only passive interfaces (the loopbacks).
+  advertise_passive_only: true
+
+  # IS-IS hello multiplier on every link; null leaves FRR's default (3).
+  hello_multiplier: null

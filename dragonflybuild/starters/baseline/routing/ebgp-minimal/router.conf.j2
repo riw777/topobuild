@@ -1,0 +1,56 @@
+{#- AS number of router r: one per group (see set.yaml) #}
+{% macro asn(r) %}65005.{{ r.group }}00{% endmacro %}
+! toward other groups: only this group's own routes
+bgp as-path access-list own-group seq 5 permit ^$
+!
+route-map to-global permit 10
+ match as-path own-group
+exit
+!
+router bgp {{ asn(by_name[name]) }} as-notation dot
+ bgp router-id {{ loopback_v4 }}
+ no bgp default ipv4-unicast
+{% for i in interfaces if i.active %}
+{% if i.class == "local" %}
+ neighbor {{ i.peer_ipv6 }} remote-as internal
+{% else %}
+ neighbor {{ i.peer_ipv6 }} remote-as {{ asn(i.peer) }}
+{% endif %}
+{% if vars.ipv4_loopbacks %}
+ neighbor {{ i.peer_ipv6 }} capability extended-nexthop
+{% endif %}
+{% endfor %}
+{# FRR 10.7 adds this to every BGP instance and shows it; written here so
+   frr-reload.py doesn't remove it on every apply. #}
+ use-underlays-nexthop-weight
+ !
+{% for af in (["ipv4", "ipv6"] if vars.ipv4_loopbacks else ["ipv6"]) %}
+ address-family {{ af }} unicast
+  network {{ loopback_v4 if af == "ipv4" else loopback_v6 }}/{{ 32 if af == "ipv4" else 128 }}
+{% for i in interfaces if i.active %}
+  neighbor {{ i.peer_ipv6 }} activate
+{% if i.class == "local" %}
+  neighbor {{ i.peer_ipv6 }} next-hop-self
+{% else %}
+  neighbor {{ i.peer_ipv6 }} route-map to-global out
+{% endif %}
+{% endfor %}
+ exit-address-family
+{% if not loop.last %}
+ !
+{% endif %}
+{% endfor %}
+{% if vars.bmp %}
+{% set modes = [vars.bmp_monitor] if vars.bmp_monitor is string else vars.bmp_monitor %}
+{% for c in workloads if c.kind == "bmp" %}
+ !
+ bmp targets {{ c.name }}
+{% for m in modes %}
+  bmp monitor ipv4 unicast {{ m }}
+  bmp monitor ipv6 unicast {{ m }}
+{% endfor %}
+  bmp connect {{ c.loopback_v6 }} port 1790 min-retry 1000 max-retry 30000 source-interface lo
+ exit
+{% endfor %}
+{% endif %}
+exit

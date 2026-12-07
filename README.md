@@ -1,15 +1,18 @@
 # topobuild
 
-Builds and runs containerlab labs of FRR routers. Two kinds of topology
-so far, each with its own program:
+Builds and runs containerlab labs of FRR routers. Three kinds of
+topology so far, each with its own program:
 
 - `butterflybuild`: a butterfly (pod and plane) data centre fabric, from 2 to
   32 pods (80 to 1,280 routers).
 - `railbuild`: an AI-cluster rail fabric whose edge is the servers' NICs:
   rail-only, rail-optimized or multi-plane, around 256 routers (512 at
   most).
+- `dragonflybuild`: a dragonfly: groups of fully meshed routers joined by
+  global links, one between each pair of groups, around 256 routers
+  (512 at most).
 
-Others (a classic leaf-spine, small provider, ...) are planned. Both programs have the same
+Others (a classic leaf-spine, small provider, ...) are planned. All the programs have the same
 commands; the examples below use `butterflybuild`.
 
 Each lab is a folder of editable templates for the routers' base
@@ -32,9 +35,10 @@ changing the program.
     cd topobuild
     cargo install --path butterflybuild
     cargo install --path railbuild
+    cargo install --path dragonflybuild
     cargo install --path core
 
-This puts `butterflybuild` and `railbuild` in `~/.cargo/bin`, then `routegen`
+This puts `butterflybuild`, `railbuild` and `dragonflybuild` in `~/.cargo/bin`, then `routegen`
 and `labexec` (below). Earlier versions installed the butterfly
 program as `topobuild`; `cargo uninstall topobuild` removes it.
 
@@ -52,6 +56,8 @@ A Cargo workspace (see
 - `railbuild/`: the rail tool: its sizing, naming, addressing and wiring,
   bring-up order, and starters; its design is
   [railbuild/definitions.txt](railbuild/definitions.txt).
+- `dragonflybuild/`: the dragonfly tool, laid out as railbuild; its
+  design is [dragonflybuild/definitions.txt](dragonflybuild/definitions.txt).
 
 ## Quick start
 
@@ -79,6 +85,9 @@ the running lab. `butterflybuild routing list mylab` shows the sets.
 - [docs/railbuild.md](docs/railbuild.md): rail labs: the variants, their
   settings, roles and variables, bring-up order, starter routing sets,
   and the live check.
+- [docs/dragonflybuild.md](docs/dragonflybuild.md): dragonfly labs: their
+  settings, wiring, variables, bring-up order, starter routing sets, and
+  the live check.
 - [docs/routegen.md](docs/routegen.md): `routegen`, which writes sets of
   static routes in FRR's form (for workloads in a lab, or any FRR config).
 - [docs/labexec.md](docs/labexec.md): `labexec`, which runs a command in
@@ -89,11 +98,13 @@ the running lab. `butterflybuild routing list mylab` shows the sets.
   estimated.
 - [butterflybuild/definitions.txt](butterflybuild/definitions.txt): the butterfly's design: naming,
   numbering, wiring and addressing;
-  [railbuild/definitions.txt](railbuild/definitions.txt) is the rail fabric's.
+  [railbuild/definitions.txt](railbuild/definitions.txt) is the rail fabric's,
+  [dragonflybuild/definitions.txt](dragonflybuild/definitions.txt) the dragonfly's.
 - `butterflybuild/starters/`: starter labs built into butterflybuild
   (`butterflybuild new --from <name>`);
   `butterflybuild/starters/baseline/templates/` is a working example, and `butterflybuild/starters/baseline/routing/isis/` an
-  example routing set. `railbuild/starters/` holds railbuild's.
+  example routing set. `railbuild/starters/` and `dragonflybuild/starters/` hold the
+  other programs'.
 
 ## Testing
 
@@ -107,7 +118,9 @@ the running lab. `butterflybuild routing list mylab` shows the sets.
   numbers follow definitions.txt. Change or add sets freely; these only
   fail if a set is broken.
 - `railbuild/tests/` checks the worked examples in railbuild's
-  definitions.txt, and builds and renders a lab of each variant.
+  definitions.txt, and builds and renders a lab of each variant;
+  `dragonflybuild/tests/` does the same for the dragonfly, and checks
+  its global wiring at every size.
 
 Whether routing sets actually work is checked on a deployed lab, which
 `cargo test` doesn't do. Run it when you change a set (Docker,
@@ -115,7 +128,8 @@ containerlab and `cargo build` needed; about 5 minutes for 2 pods):
 
     python3 -I butterflybuild/tests/live.py                # every baseline set, 2 pods
     python3 -I butterflybuild/tests/live.py --sets isis --pods 3 --keep
-    python3 -I railbuild/tests/live.py                # IS-IS on each rail variant
+    python3 -I railbuild/tests/live.py                # every set on each rail variant
+    python3 -I dragonflybuild/tests/live.py           # every set on two dragonfly sizes
 
 It deploys a throwaway lab (its own address block and management subnet),
 applies each set, waits until every leaf reaches every loopback, checks

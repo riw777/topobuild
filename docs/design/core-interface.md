@@ -384,6 +384,33 @@ classic leaf-spine is not (a server's NICs all go to one top-of-rack
 leaf or a leaf pair, and servers are workloads). `closbuild` is left
 free for such a tool later.
 
+## Dragonfly as built (2026-12-07)
+
+`dragonflybuild/`, crate `dragonflybuild` (topology `dragonfly`), written
+to `dragonflybuild/definitions.txt` with no change to the core, as the
+paper check above expected. What changed from that check:
+
+- No hosts in the first version: every router is the edge and is
+  checked. Hosts on every router can come later as workloads.
+- The steps: a separate `globals` part holding every router doesn't fit
+  the derived teardown, which clears part by part, each part's routers
+  at once (the `globals` part, cleared first, would take routing off
+  every router). Instead each group is one part with two phases:
+  `group N local` (Classes[local]) then `group N uplinks` (All), so a
+  group's global links join it to the groups before it, `--no-uplinks`
+  leaves the groups apart, and clearing goes one group at a time.
+- Global wiring: one arrangement, round-robin (global port k of group i
+  to group i + k + 1); others are for later.
+- Routing sets: `isis` and `ebgp-minimal` (an AS per group, iBGP with
+  next-hop-self on the local mesh, only the group's own routes (^$) on
+  global links). No ladder: the dragonfly's interest is minimal routing
+  and what a failed global link does.
+
+Live (2026-12-07): a 12-router and a 20-router lab, both sets: full
+reach; with the global link between groups 1 and 2 down, `ebgp-minimal`
+lost exactly those two groups' routes to each other and IS-IS went
+round through a third group; re-applying changed nothing.
+
 ## Decisions (review, 2026-12-06)
 
 1. One workspace, kept so it can be split into repositories later if

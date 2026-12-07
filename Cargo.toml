@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "butterflybuild", "railbuild"]
+members = ["core", "butterflybuild", "railbuild", "dragonflybuild"]
 
 [workspace.package]
 version = "0.1.0"

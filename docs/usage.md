@@ -8,6 +8,8 @@ the same commands and works the same way; where this guide says
 `butterflybuild`, use `railbuild` for a rail lab. Its size is set in
 lab.yaml (no `--pods`), it has no workloads, and its parts for `--only`
 are `fabric` and `group`: see [railbuild.md](railbuild.md).
+`dragonflybuild` (dragonflies) is the same, with `group` as its only
+part: see [dragonflybuild.md](dragonflybuild.md).
 
 ## Workflow
 

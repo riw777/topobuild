@@ -479,22 +479,20 @@ In this order (agreed 2026-12-06); each step leaves something usable.
       roles, variables, order, starter sets, unnumbered, workloads moved
       there) and docs/railbuild.md (variants, settings, roles, wiring,
       variables, order, sets, knobs, live check)
-- [ ] Research, later: whether any virtual image does MRC-style packet
-      spraying, and the SRv6 static uSID setup (MRC paper: 32-bit locator
-      + 16-bit uSIDs, uN shift). Not part of railbuild for now
-      https://github.com/ManiAm/DC-AI-MRC might be a possible tool here,
-      although it's probably better not to integrate it, just build
-      examples using it?
-- References: ~/ietf/draft: draft-ietf-idr-fare-00, draft-wang-idr-dpf-01,
-  draft-calabria-bpm-ai-fabric-terminology-00, -training-bench-00,
-  -inference-bench-00. MRC paper:
-  https://cdn.openai.com/pdf/resilient-ai-supercomputer-networking-using-mrc-and-srv6.pdf
-  (also https://arxiv.org/abs/2605.04333)
+
+## Dragonfly topology (dragonflybuild)
+- [x] Definitions agreed (2026-12-07): dragonflybuild/definitions.txt.
+      No hosts at first; round-robin global wiring only; sets isis and
+      ebgp-minimal
+- [x] Stage 1: crate, sizing, names, wiring, addresses, plan, base
+      template, isis set; tests of the worked examples
+- [x] Stage 2: ebgp-minimal set (group AS, iBGP mesh with
+      next-hop-self, ^$ on global links); render tests
+- [x] Stage 3: live check (tests/live.py) on a small lab
+- [x] Docs: docs/dragonflybuild.md, README, usage.md, lab-format.md, design note
+- [ ] Later: hosts as workloads; other global arrangements
 
 ## Other topologies
-- [ ] (Potentially) adapt to build a dragonfly topology (paper check in
-      the design note fits: classes local and global, host ports on every
-      router; minimal routing only; after railbuild works)
 - [ ] Classic leaf-spine tool (closbuild?): top-of-rack leaves with
       workload servers, every leaf to every spine, optional leaf pairs
       for dual-homed servers; or a size option on butterflybuild
@@ -504,7 +502,7 @@ In this order (agreed 2026-12-06); each step leaves something usable.
 - [ ] Shared base templates with per-lab overrides
 - [ ] Parallel links (fewer than 16 routers per plane)
 
-## Future projects using these tools (once they are done)
+## Research projects using these tools (once they are done)
 
 - [ ] 8-pod series (isis, ebgp-3, ebgp-0) and 32 pods with
       `management: false`, to firm up docs/scaling.md
@@ -519,3 +517,15 @@ In this order (agreed 2026-12-06); each step leaves something usable.
       after each step, from running daemons only, added to the per-step
       log = comparison data (modes and the log itself are in 4d). The
       per-step CPU and time already in the log go into docs/scaling.md
+- [ ] MRC and SRv6: whether any virtual image does MRC-style packet
+      spraying, and the SRv6 static uSID setup (MRC paper: 32-bit locator
+      + 16-bit uSIDs, uN shift), on railbuild labs
+      https://github.com/ManiAm/DC-AI-MRC might be a possible tool here,
+      although it's probably better not to integrate it, just build
+      examples using it?
+- [ ] Look at CAST
+- References: ~/ietf/draft: draft-ietf-idr-fare-00, draft-wang-idr-dpf-01,
+  draft-calabria-bpm-ai-fabric-terminology-00, -training-bench-00,
+  -inference-bench-00. MRC paper:
+  https://cdn.openai.com/pdf/resilient-ai-supercomputer-networking-using-mrc-and-srv6.pdf
+  (also https://arxiv.org/abs/2605.04333)

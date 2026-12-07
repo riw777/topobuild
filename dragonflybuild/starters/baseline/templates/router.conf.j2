@@ -1,0 +1,25 @@
+frr defaults datacenter
+hostname {{ name }}
+! router {{ number }} of group {{ group }}
+! to logs/frr/{{ name }}/frr.log in the lab folder (bound at /var/log/frr)
+log file /var/log/frr/frr.log informational
+log timestamp precision 3
+ipv6 forwarding
+!
+{% for i in interfaces %}
+{% if loop.changed(i.class) %}
+! {{ "local links: the rest of group " ~ group if i.class == "local" else "global links: other groups" }}
+!
+{% endif %}
+interface {{ i.name }}
+ description to {{ i.peer.name }}{% if i.class == "global" %} (group {{ i.peer.group }}){% endif %}
+
+ ipv6 address {{ i.ipv6 }}/{{ i.prefix_len }}
+exit
+!
+{% endfor %}
+int lo
+ ip address {{ loopback_v4 }}/32
+ ipv6 address {{ loopback_v6 }}/128
+exit
+!

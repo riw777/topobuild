@@ -1,0 +1,37 @@
+# Routing set: eBGP between groups, iBGP inside them, minimal paths only.
+# Applied to a running lab with `dragonflybuild routing apply <lab>
+# ebgp-minimal` (or rendered for a look first with `dragonflybuild
+# routing render`).
+#
+# Each group is one AS, 65005.[group]00 in dotted (asdot) form (group 1
+# -> 65005.100), as dragonflybuild's definitions.txt says:
+#   local links: iBGP. The group is already a full mesh, so no route
+#     reflectors; next-hop-self, so routes learned over a global link
+#     are usable by the rest of the group (there's no IGP to resolve the
+#     global link's address).
+#   global links: eBGP, advertising only the group's own routes (an empty
+#     AS path, ^$). No path crosses more than one global link: minimal
+#     routing, as the dragonfly paper assumes. When the one link between
+#     two groups fails, those two groups lose each other.
+# Sessions run between link addresses (IPv6); each router advertises its
+# loopbacks.
+
+description: "eBGP between groups (one AS each), iBGP in each group, minimal paths only"
+
+needs: [bgpd]
+
+# Knobs. Templates read them as vars.<name>; override one for a single
+# run with --var name=value.
+vars:
+  # Also advertise every router's IPv4 loopback (/32) in BGP, over the
+  # same IPv6 sessions: IPv4 routes with IPv6 next hops (RFC 8950,
+  # `capability extended-nexthop`). false leaves the IPv4 loopbacks
+  # unrouted.
+  ipv4_loopbacks: true
+
+  # BMP (RFC 7854): every router streams its BGP state to each workload of
+  # kind `bmp`. dragonflybuild labs have no workloads yet, so this does
+  # nothing for now; kept so the sets match the other tools'.
+  bmp: false
+  # What each router sends, per peer: pre-policy, post-policy, loc-rib.
+  bmp_monitor: [pre-policy]

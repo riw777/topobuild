@@ -169,6 +169,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dragonflybuild"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "tempfile",
+ "topocore",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
