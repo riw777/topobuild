@@ -3,3 +3,4 @@ build/
 *.swp
 WORKLOG.md
 reference/
+__pycache__/
