@@ -1,0 +1,18 @@
+! t-base plane template
+router isis t
+ net 49.0001.0001.0001.{{ device_id }}.00
+{% if vars.flag %}
+ advertise-passive-only
+{% endif %}
+exit
+!
+{% for i in interfaces if i.active %}
+interface {{ i.name }}
+ ipv6 router isis t
+ isis metric {{ vars.metric }}
+exit
+{% endfor %}
+interface lo
+ ipv6 router isis t
+ isis passive
+exit

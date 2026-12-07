@@ -1,0 +1,35 @@
+# Routing set: IS-IS only. Applied to a running lab with
+# `butterflybuild routing apply <lab> isis` (or rendered for a look first with
+# `butterflybuild routing render <lab> isis`).
+#
+# Level 2 only, point-to-point links, IPv6. From the original reference
+# configs (tests/fixtures/isis-*.conf in the topobuild repository).
+
+description: IS-IS only, level 2, point-to-point links, IPv6
+
+# FRR daemons this set needs running on every router.
+needs: [isisd]
+
+# Seconds `routing apply` waits with nothing changing before it counts a
+# step as settled. Longer than FRR's default 30 s LSP generation interval
+# on leaf and spine routers: otherwise the quiet wait before their first
+# LSPs looks like a settled lab.
+quiet: 40
+
+# Knobs. Templates read them as vars.<name>; override one for a single
+# run with --var name=value.
+vars:
+  # Advertise only passive interfaces (the loopbacks). false puts every
+  # link prefix in every router's table too: more work for every router.
+  advertise_passive_only: true
+
+  # Plane routers: SPF and LSP generation timers from the reference.
+  # false leaves FRR's defaults.
+  plane_spf_tuning: true
+
+  # IS-IS hello multiplier on every link (hold time = 3 s hellos x this).
+  # null leaves FRR's default (3, a 9 s hold time). If adjacencies flap or
+  # a large lab won't converge, try --var hello_multiplier=20 (60 s hold):
+  # in earlier load tests, busy routers missed hellos, dropped adjacencies
+  # and set off flap cascades with the default.
+  hello_multiplier: null

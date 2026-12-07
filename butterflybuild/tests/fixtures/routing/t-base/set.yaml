@@ -1,0 +1,9 @@
+# Test fixture for the program's tests (tests/routing.rs), not a starter.
+# Small but real FRR config; each role's template is different, so tests
+# can tell which one was used.
+description: test set with a template per role and two knobs
+needs: [isisd]
+quiet: 25
+vars:
+  flag: true
+  metric: 10

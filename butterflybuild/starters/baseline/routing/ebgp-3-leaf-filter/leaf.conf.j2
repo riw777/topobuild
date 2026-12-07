@@ -1,0 +1,96 @@
+{#- AS number of router r (this set's numbering; see set.yaml) #}
+{% macro asn(r) %}{% if r.role == "leaf" %}65003.{{ r.device_id | int }}0{% elif r.role == "spine" %}65002.{{ r.pod }}000{% elif r.role == "workload" %}65004.{{ r.device_id | int }}{% else %}65001.{{ r.plane }}000{% endif %}{% endmacro %}
+{% set bgp_workloads = workload_ports | selectattr("bgp") | list %}
+! advertise only routes this leaf originates (empty AS path)
+bgp as-path access-list local-only seq 5 permit ^$
+!
+route-map local-only permit 10
+ match as-path local-only
+exit
+!
+{% if bgp_workloads %}
+! routes from BGP workloads are tagged, so local-only lets them out too
+bgp community-list standard from-workload seq 5 permit 65004:1
+!
+route-map from-workload permit 10
+ set community 65004:1 additive
+exit
+!
+route-map local-only permit 20
+ match community from-workload
+exit
+!
+{% endif %}
+{% if workload_ports %}
+! the workload block, held up so it can be advertised
+ipv6 route {{ workload_prefix }} blackhole
+!
+{% endif %}
+router bgp {{ asn(by_name[name]) }} as-notation dot
+ bgp router-id {{ loopback_v4 }}
+ no bgp default ipv4-unicast
+ bgp bestpath as-path multipath-relax
+{% for i in interfaces if i.active %}
+ neighbor {{ i.peer_ipv6 }} remote-as {{ asn(i.peer) }}
+{% if vars.ipv4_loopbacks %}
+ neighbor {{ i.peer_ipv6 }} capability extended-nexthop
+{% endif %}
+{% endfor %}
+{% for p in bgp_workloads %}
+ neighbor {{ p.peer_ipv6 }} remote-as {{ asn(p.peer) }}
+{% if vars.ipv4_loopbacks %}
+ neighbor {{ p.peer_ipv6 }} capability extended-nexthop
+{% endif %}
+{% endfor %}
+{# FRR 10.7 adds this to every BGP instance and shows it; written here so
+   frr-reload.py doesn't remove it on every apply. #}
+ use-underlays-nexthop-weight
+ !
+{% if vars.ipv4_loopbacks %}
+ address-family ipv4 unicast
+  network {{ loopback_v4 }}/32
+{% for p in workload_ports %}
+  network {{ p.peer.loopback_v4 }}/32
+{% endfor %}
+{% for i in interfaces if i.active %}
+  neighbor {{ i.peer_ipv6 }} activate
+  neighbor {{ i.peer_ipv6 }} route-map local-only out
+{% endfor %}
+{% for p in bgp_workloads %}
+  neighbor {{ p.peer_ipv6 }} activate
+  neighbor {{ p.peer_ipv6 }} route-map from-workload in
+{% endfor %}
+ exit-address-family
+ !
+{% endif %}
+ address-family ipv6 unicast
+  network {{ loopback_v6 }}/128
+{% if workload_ports %}
+  network {{ workload_prefix }}
+{% endif %}
+{% for p in workload_ports %}
+  network {{ p.peer.loopback_v6 }}/128
+{% endfor %}
+{% for i in interfaces if i.active %}
+  neighbor {{ i.peer_ipv6 }} activate
+  neighbor {{ i.peer_ipv6 }} route-map local-only out
+{% endfor %}
+{% for p in bgp_workloads %}
+  neighbor {{ p.peer_ipv6 }} activate
+  neighbor {{ p.peer_ipv6 }} route-map from-workload in
+{% endfor %}
+ exit-address-family
+{% if vars.bmp %}
+{% set modes = [vars.bmp_monitor] if vars.bmp_monitor is string else vars.bmp_monitor %}
+{% for c in workloads if c.kind == "bmp" %}
+ !
+ bmp targets {{ c.name }}
+{% for m in modes %}
+  bmp monitor ipv4 unicast {{ m }}
+  bmp monitor ipv6 unicast {{ m }}
+{% endfor %}
+  bmp connect {{ c.loopback_v6 }} port 1790 min-retry 1000 max-retry 30000 source-interface lo
+ exit
+{% endfor %}
+{% endif %}
+exit

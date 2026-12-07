@@ -1,0 +1,89 @@
+frr defaults datacenter
+hostname {{ name }}
+!
+{% for i in interfaces %}
+interface {{ i.name }}
+ description to {{ i.peer.name }} {{ i.peer_interface }}
+ ipv6 address {{ i.ipv6 }}/{{ i.prefix_len }}
+exit
+!
+{% endfor %}
+interface lo
+ ip address {{ loopback_v4 }}/32
+ ipv6 address {{ loopback_v6 }}/128
+exit
+!
+! Default routes to the leaf (each leaf, when dual-homed: ECMP), until
+! (and besides) BGP. The interface is named, so a route whose link is
+! down goes rather than resolving through another route.
+{% for i in interfaces %}
+ipv6 route ::/0 {{ i.peer_ipv6 }} {{ i.name }}
+ip route 0.0.0.0/0 {{ i.peer_ipv6 }} {{ i.name }}
+{% endfor %}
+!
+! Send IPv4 from the loopback (the links have no IPv4 address). IPv6
+! goes from the link address, inside the leaf's workload block.
+route-map workload-src permit 10
+ set src {{ loopback_v4 }}
+exit
+!
+ip protocol any route-map workload-src
+!
+{% if static_routes %}
+! Route set {{ routes }} (routes/{{ routes }}.conf), from workloads.yaml.
+{{ static_routes }}
+!
+{% endif %}
+! BGP with the leaf: this workload's AS is 65004.[device id] (definitions.txt);
+! the leaf's depends on the routing set applied, hence `external`. The
+! session comes up once a BGP routing set is applied to the leaf.
+! Advertised: the loopbacks and the route set, not the default routes,
+! and nothing learned (^$), so a host on two leaves is never transit.
+ip prefix-list not-default seq 5 deny 0.0.0.0/0
+ip prefix-list not-default seq 10 permit 0.0.0.0/0 le 32
+!
+ipv6 prefix-list not-default seq 5 deny ::/0
+ipv6 prefix-list not-default seq 10 permit ::/0 le 128
+!
+bgp as-path access-list local-only seq 5 permit ^$
+!
+route-map local-only permit 10
+ match as-path local-only
+exit
+!
+route-map static-v4 permit 10
+ match ip address prefix-list not-default
+exit
+!
+route-map static-v6 permit 10
+ match ipv6 address prefix-list not-default
+exit
+!
+router bgp 65004.{{ device_id | int }} as-notation dot
+ bgp router-id {{ loopback_v4 }}
+ no bgp default ipv4-unicast
+ bgp bestpath as-path multipath-relax
+{% for i in interfaces %}
+ neighbor {{ i.peer_ipv6 }} remote-as external
+ neighbor {{ i.peer_ipv6 }} capability extended-nexthop
+{% endfor %}
+ !
+ address-family ipv4 unicast
+  network {{ loopback_v4 }}/32
+  redistribute static route-map static-v4
+{% for i in interfaces %}
+  neighbor {{ i.peer_ipv6 }} activate
+  neighbor {{ i.peer_ipv6 }} route-map local-only out
+{% endfor %}
+ exit-address-family
+ !
+ address-family ipv6 unicast
+  network {{ loopback_v6 }}/128
+  redistribute static route-map static-v6
+{% for i in interfaces %}
+  neighbor {{ i.peer_ipv6 }} activate
+  neighbor {{ i.peer_ipv6 }} route-map local-only out
+{% endfor %}
+ exit-address-family
+exit
+!

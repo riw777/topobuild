@@ -1,0 +1,12 @@
+description: Plain Linux host; addresses and default routes set by setup.sh
+# Container image. Without this line, the lab's image (lab.yaml): FRR's
+# image, which has the tools a host needs. Any image with a shell and
+# iproute2's `ip` works (see docs/butterflybuild.md, "Workload kinds"), e.g.
+# image: lab-host:24.04
+# Keep the container running without starting the image's own program
+# (in FRR's image, FRR itself).
+cmd: sleep infinity
+binds:
+  setup.sh.j2: /etc/topobuild/setup.sh
+exec:
+  - sh /etc/topobuild/setup.sh

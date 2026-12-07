@@ -1,0 +1,36 @@
+#!/bin/sh
+# {{ name }}: BMP collector host, addressed as a plain Linux host.
+# Rendered by butterflybuild from workloads/{{ kind }}/setup.sh.j2 and run once
+# the lab is up.
+#
+# IPv4 has no link addresses: the host's IPv4 address is the /32 on lo,
+# and its IPv4 default route has an IPv6 next hop. That needs iproute2's
+# ip (busybox ip can't take `via inet6`), and -4 (`via inet6` alone means
+# an IPv6 route). The leaf has static routes back to lo.
+# IPv6 is sent from the link address, inside the leaf's workload block
+# (which the overlay routing sets advertise); lo's IPv6 address is a
+# service address.
+# nodad: addresses usable at once, so the routes can use them as source.
+# `replace`: the management network, if on, put a default route on eth0.
+set -e
+ip address add {{ loopback_v4 }}/32 dev lo
+ip address add {{ loopback_v6 }}/128 dev lo nodad
+{% for i in interfaces %}
+ip address add {{ i.ipv6 }}/{{ i.prefix_len }} dev {{ i.name }} nodad
+ip link set {{ i.name }} up
+{% endfor %}
+{% if interfaces | length == 1 %}
+{% set up = interfaces[0] %}
+ip -6 route replace default via {{ up.peer_ipv6 }} dev {{ up.name }}
+ip -4 route replace default via inet6 {{ up.peer_ipv6 }} dev {{ up.name }} src {{ loopback_v4 }}
+{% else %}
+# Dual-homed: default routes over every link (ECMP). A next hop whose link
+# has lost carrier (the leaf's port went down) is skipped; a leaf that
+# fails with its port still up isn't noticed (no BFD on a plain host).
+echo 1 > /proc/sys/net/ipv4/conf/all/ignore_routes_with_linkdown
+echo 1 > /proc/sys/net/ipv6/conf/all/ignore_routes_with_linkdown
+ip -6 route replace default{% for i in interfaces %} nexthop via {{ i.peer_ipv6 }} dev {{ i.name }}{% endfor %}
+
+ip -4 route replace default src {{ loopback_v4 }}{% for i in interfaces %} nexthop via inet6 {{ i.peer_ipv6 }} dev {{ i.name }}{% endfor %}
+
+{% endif %}

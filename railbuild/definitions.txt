@@ -1,0 +1,269 @@
+Written in the same form as the butterfly's definitions.txt; where nothing 
+is said, its rules hold (counting from 1, padding, /64 links, 
+IPv6-only links, the lab's /24 block).
+
+==
+What it Builds
+
+A two- or three-stage rail fabric for AI training clusters, where the edge is
+the servers' NICs, not a router above them:
+
+ rail-only        NICs and rail switches only (fabric_per_plane: 0).
+                  rails meet only inside the servers
+ rail-optimized   rail switches with uplinks to a fabric tier, one plane
+                  (planes: 1)
+ multi-plane      the same, repeated per plane: each NIC port goes to a
+                  different plane, and planes meet only at the NICs
+                  (planes: 2-8), as in the OpenAI MRC paper
+
+The rail variants follow from the planes and fabric_per_plane settings. NICs
+and servers are emulated using FRRouting instances.
+
+==
+Definitions
+
+server
+ a host with one or more NICs. not a node: a label on its NICs
+ a server's id is [group][server number], both padded: 0103 = group 1
+ server 3
+
+NIC (role leaf)
+ an FRR node: the edge of the fabric, as a leaf is in the butterfly
+ NIC r of a server is on rail r
+ it has one port per plane, plus (optionally) links to the other NICs
+ in its server (see "server links")
+
+rail switch (role spine, the T0)
+ one per plane, group and rail: it connects NIC r's port to that plane
+ for every server in the group
+
+fabric router (role fabric, the T1)
+ fabric_per_plane of them in each plane; each connects to every rail
+ switch of its plane. none in a rail-only lab
+
+group
+ a set of servers sharing rail switches (a scalable unit). in a
+ rail-only lab there is one group: nothing would join two
+
+plane
+ an independent copy of the switches (rail and fabric); a NIC has one
+ port in each plane
+
+==
+Sizing
+
+settings (lab.yaml)
+ groups              1-16      scalable units (1 when fabric_per_plane is 0)
+ servers_per_group   1-32
+ nics_per_server     1-8       = rails
+ planes              1-8       = ports per NIC toward the fabric
+ fabric_per_plane    0-16      fabric routers per plane; 0 = rail-only
+ server_links        true/false  NICs in a server linked to each other
+                     (default: true when fabric_per_plane is 0, else
+                     false)
+
+counts (G groups, S servers per group, R NICs per server, P planes,
+U fabric routers per plane)
+ NICs              G x S x R
+ rail switches     P x G x R
+ fabric routers    P x U
+ NIC-rail links    G x S x R x P
+ rail-fabric links P x G x R x U
+ server links      G x S x R x (R - 1) / 2   (when server_links is on)
+
+ports in use
+ NIC               P (+ R - 1 with server links)
+ rail switch       S down + U up
+ fabric router     G x R
+ no device may use more than 64 ports (eth01-eth64)
+
+Labs are meant to stay below 256 nodes, with 512 being considered an 
+"upper limit" (the build program prints a warning above 512 nodes, and will
+refuse to create a topology above 1280 nodes).
+
+ Example                              G  S  R  P  U   NICs rail fab  total
+ default                              2  8  4  2  4     64   16   8     88
+ multi-plane, 8 NICs per server       4  8  8  2  8    256   64  16    336
+ rail-optimized                       4 16  4  1  8    256   16   8    280
+ rail-only, with server links         1 32  8  1  0    256    8   0    264
+
+==
+Names and Device IDs
+
+NIC (leaf)
+le[server id][rail]: le + group (2) + server (2) + rail (1)
+ example: group 1 server 3 NIC 1 = le01031
+ device id: 01031 (five characters)
+
+rail switch (spine)
+sp[plane][group][rail]: plane (1) + group (2) + rail (1)
+ example: plane 1 group 1 rail 1 = sp1011, plane 2 group 3 rail 4 =
+ sp2034
+ device id: 1011 (four characters, written into a hextet as-is)
+
+fabric router (fabric)
+fa[plane][number]: both padded to two
+ example: plane 1 router 1 = fa0101
+ device id: 0101
+
+labels (containerlab, routers.json)
+ every node   role (leaf, spine, fabric)
+ NIC          group, server (its server id), rail
+ rail switch  group, rail, plane
+ fabric       plane
+
+==
+Wiring
+
+NIC to rail switch (class rail)
+ NIC port p (eth0p) goes to plane p: to the rail switch of its own group
+ and rail in that plane
+ on the rail switch, the port is the server's number in its group
+ example: le01031 eth01 <-> sp1011 eth03
+          le01031 eth02 <-> sp2011 eth03
+
+rail switch to fabric router (class uplink)
+ rail switch port S + u goes to fabric router u of its plane
+ on the fabric router, the port is (group - 1) x R + rail
+ example (S = 8, R = 4): sp1011 eth09 <-> fa0101 eth01
+                         sp1023 eth10 <-> fa0102 eth07
+
+server links (class server)
+ every pair of NICs in a server, one link each
+ on NIC r, the link to NIC r' uses port P + r' when r' < r, else
+ P + r' - 1 (ports after the plane ports, in the other NIC's rail
+ order)
+ example (P = 2, R = 4): le01031 eth03 <-> le01032 eth03
+                         le01031 eth05 <-> le01034 eth03
+
+Server links stand in for the paths inside a server (PCIe, NVLink) that
+real rail-only clusters use to get traffic between rails. A routing set
+can leave them out (or price them high) to show what happens without these
+internal links.
+
+==
+IP Addresses
+
+kinds (the second group's low 8 bits, as in the butterfly)
+ 1 NIC-rail, 2 rail-fabric, 3 server links, 10 NIC loopbacks,
+ 11 rail switch loopbacks, 12 fabric loopbacks, 99 management
+
+NIC to rail switch
+3fff:1:[rail switch id]:[server id]::[local host part]/64
+ the NIC's host part is its server id, the rail switch's its own id
+ example: le01031 eth01 <-> sp1011 eth03
+   le01031  3fff:1:1011:0103::0103/64
+   sp1011   3fff:1:1011:0103::1011/64
+
+rail switch to fabric router
+3fff:2:[rail switch id]:[fabric id]::[local device id]/64
+ example: sp1011 eth09 <-> fa0101 eth01
+   sp1011  3fff:2:1011:0101::1011/64
+   fa0101  3fff:2:1011:0101::0101/64
+
+server links
+3fff:3:[server id]:[lower rail][higher rail]::[local rail]/64
+ example: le01031 eth05 <-> le01034 eth03
+   le01031  3fff:3:0103:14::1/64
+   le01034  3fff:3:0103:14::4/64
+
+NIC loopback
+10.[group].[server].[rail]/32
+3fff:10:10:[server id]::[rail]/128
+ example: le01031  10.1.3.1/32, 3fff:10:10:0103::1/128
+ (a server's NICs share a /64, so they aggregate per server)
+
+rail switch loopback
+10.[20 + plane].[group].[rail]/32
+3fff:11:11:[device id]::[device id]/128
+ example: sp2034  10.22.3.4/32, 3fff:11:11:2034::2034/128
+
+fabric loopback
+10.30.[plane].[number]/32
+3fff:12:12:[device id]::[device id]/128
+ example: fa0101  10.30.1.1/32, 3fff:12:12:0101::0101/128
+
+(groups go to 16, so NIC loopbacks stay in 10.1-10.16; rail switches use
+10.21-10.28; nothing reaches the management network's 10.99)
+
+==
+Bring-up Order (plan.json)
+
+1. Fabric routers, in steps of at most 32 (part fabric)
+2. For each group (part group N):
+   rails: its NICs (all links) and its rail switches' rail links
+   uplinks: its rail switches' links to the fabric (phase uplinks; none
+   in a rail-only lab)
+
+Routing apply's check asks every NIC for a route to every loopback
+watched after each step: the first and last NIC and fabric router (rail
+switches when there is no fabric tier).
+
+==
+AS Numbers and the eBGP Sets (reviewed 2026-12-07)
+
+Note that not all rail topologies use a routing protocol at all. Routing
+is provided here to create a functioning topology for lab testing, 
+rather than as any sort of "standard topology" to design off of.
+
+Uses dotted AS notation, just like the Butterfly topology builder.
+
+ fabric router  65001.[device id]0   fa0216 -> 65001.2160
+                shared per plane:    65001.[plane]000   (plane 2 -> 65001.2000)
+ rail switch    65002.[device id]    sp2034 -> 65002.2034 (max 8168)
+ NIC            65003.[device id]    le01031 -> 65003.1031 (max 16328)
+
+Creates an eBGP session on every link (server links too, when there), between link
+addresses (IPv6). Every router advertises its loopbacks (IPv4 over the
+IPv6 sessions, as in the butterfly).
+
+why the butterfly's ladder doesn't carry over
+ - Fabric routers per plane can share an AS: Every rail switch meets
+   every fabric router of its plane, so a path through two of them is
+   never needed
+ - Rail switches can't share an AS: A NIC meets only its own rail switch, 
+   so traffic between rails (same group) goes rail switch -> fabric -> other
+   rail switch; with one AS per group the second rejects the route as a
+   loop and rails stop reaching each other (between groups, the same for
+   one AS per rail). a "wrong" set, not a step
+ - The NIC is where BGP hunting happens: In multi-plane the planes meet only
+   at the NICs, so every NIC is transit between planes unless filtered;
+   in rail-only the rails meet only at the NICs, so a NIC *must* pass on
+   its server-mates' routes, but nothing else
+
+Starter sets
+
+Each starter set has some varying degree of optimization. Use versions
+with lower degrees of optimization with caution, and only on smaller
+topologies, as unoptimized large topologies can very easily crash 
+your lab host.
+
+ ebgp-0-unique-as    every router its own AS; NICs transit everything
+ ebgp-1-fabric-as    fabric routers share an AS per plane
+ ebgp-2-nic-filter   + each NIC advertises, toward its rail switches,
+                     only its own routes and routes from its server's
+                     other NICs (^$ or ^[server-mate AS]$); toward a
+                     server-mate, its own and what it learned from its
+                     rail switches (not from other server-mates). no
+                     NIC is transit between planes; in rail-only each
+                     server still joins the rails (as PXN does in
+                     hardware). the best-practice set
+ and one to do wrong:
+ ebgp-x-group-as     as ebgp-2, but a group's rail switches (per plane)
+                     share one AS: rails no longer reach each other
+                     except through the servers. rail-only: no change
+                     (no path there needs two rail switches);
+                     multi-plane and rail-optimized: traffic between
+                     rails in a group must use server links, and fails
+                     without them
+
+Knobs as in the butterfly sets: 
+  ipv4_loopbacks
+  bmp/bmp_monitor (only valid if there are workloads)
+  server_links (as in isis: false keeps BGP off the links inside servers)
+
+==
+Not here (for later)
+ workloads: none yet; the NICs are the edge
+ SRv6 and MRC packet spraying (research item in TODO)
+ oversubscription other than what the counts give

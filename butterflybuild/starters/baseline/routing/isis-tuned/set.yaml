@@ -1,0 +1,41 @@
+# Routing set: IS-IS only, with timers tuned on every router. Applied to a
+# running lab with `butterflybuild routing apply <lab> isis-tuned`.
+#
+# The same as `isis` (level 2 only, point-to-point links, IPv6, loopbacks
+# advertised), plus timers on leaf and spine routers too, not only on the
+# plane routers. Compare the two at scale: on 16 pods, `isis` with FRR's
+# default timers kept ~11 CPUs busy at rest, because every LSP is refreshed
+# every 15 minutes and every router reruns SPF for each refresh; and leaf
+# and spine routers waited 30 s before sending their first LSPs.
+#
+# Not yet measured at scale.
+
+description: "IS-IS only, timers tuned on every router: rare LSP refreshes, fast LSP generation and SPF"
+
+# FRR daemons this set needs running on every router.
+needs: [isisd]
+
+# Seconds `routing apply` waits with nothing changing before it counts a
+# step as settled: longer than the SPF holddown (10 s) below.
+quiet: 20
+
+# Knobs. Templates read them as vars.<name>; override one for a single
+# run with --var name=value.
+vars:
+  # Advertise only passive interfaces (the loopbacks).
+  advertise_passive_only: true
+
+  # LSP timers, seconds. FRR's defaults are 30 / 900 / 1200. The refresh
+  # interval must be at least 300 s below the lifetime; the largest values
+  # FRR takes are 65235 and 65535 (about 18 hours).
+  lsp_gen_interval: 5
+  lsp_refresh_interval: 65000
+  lsp_max_lifetime: 65535
+
+  # SPF scheduling (RFC 8405 back-off), milliseconds, as on the plane
+  # routers in `isis`. false leaves FRR's defaults.
+  spf_tuning: true
+
+  # IS-IS hello multiplier on every link (hold time = 3 s hellos x this).
+  # null leaves FRR's default (3, a 9 s hold time).
+  hello_multiplier: null

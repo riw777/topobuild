@@ -1,0 +1,3 @@
+# Test fixture: needs a daemon the baseline starter doesn't start.
+description: test set needing ospfd
+needs: [ospfd]

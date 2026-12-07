@@ -1,0 +1,41 @@
+# Routing set: eBGP only, every router in its own AS (no path hunting reduction).
+# Applied to a running lab with `railbuild routing apply <lab> ebgp-0-unique-as`
+# (or rendered for a look first with `railbuild routing render`).
+#
+# Every router is in its own AS, and NICs pass on every route they
+# learn: in a multi-plane lab every NIC is transit between the planes, so
+# expect a lot of path hunting when anything changes. Small labs only.
+# Compare with ebgp-1-fabric-as and ebgp-2-nic-filter.
+#
+# AS numbers follow railbuild's definitions.txt, in dotted (asdot) form:
+#   fabric routers  65001.[device id]0     e.g. fa0216 -> 65001.2160
+#   rail switches   65002.[device id]      e.g. sp2034 -> 65002.2034
+#   NICs            65003.[device id]      e.g. le01031 -> 65003.1031
+# Sessions run between link addresses (IPv6), on every link (server links
+# too, unless server_links is false); each router advertises its
+# loopbacks.
+
+description: "eBGP only, every router in its own AS (no path hunting reduction)"
+
+needs: [bgpd]
+
+# Knobs. Templates read them as vars.<name>; override one for a single
+# run with --var name=value.
+vars:
+  # Also advertise every router's IPv4 loopback (/32) in BGP, over the
+  # same IPv6 sessions: IPv4 routes with IPv6 next hops (RFC 8950,
+  # `capability extended-nexthop`). false leaves the IPv4 loopbacks
+  # unrouted.
+  ipv4_loopbacks: true
+
+  # Run BGP on the links between a server's NICs, when the lab has them.
+  # false: rails meet only through the fabric (a rail-only lab then can't
+  # reach across rails).
+  server_links: true
+
+  # BMP (RFC 7854): every router streams its BGP state to each workload of
+  # kind `bmp`. railbuild labs have no workloads yet, so this does nothing
+  # for now; kept so the sets match the butterfly's.
+  bmp: false
+  # What each router sends, per peer: pre-policy, post-policy, loc-rib.
+  bmp_monitor: [pre-policy]

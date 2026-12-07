@@ -1,0 +1,45 @@
+{#- AS number of router r (this set's numbering; see set.yaml) #}
+{% macro asn(r) %}{% if r.role == "leaf" %}65003.{{ r.device_id | int }}{% elif r.role == "spine" %}65002.{{ r.device_id | int }}{% else %}65001.{{ r.device_id | int }}0{% endif %}{% endmacro %}
+router bgp {{ asn(by_name[name]) }} as-notation dot
+ bgp router-id {{ loopback_v4 }}
+ no bgp default ipv4-unicast
+ bgp bestpath as-path multipath-relax
+{% for i in interfaces if i.active and (vars.server_links or i.class != "server") %}
+ neighbor {{ i.peer_ipv6 }} remote-as {{ asn(i.peer) }}
+{% if vars.ipv4_loopbacks %}
+ neighbor {{ i.peer_ipv6 }} capability extended-nexthop
+{% endif %}
+{% endfor %}
+{# FRR 10.7 adds this to every BGP instance and shows it; written here so
+   frr-reload.py doesn't remove it on every apply. #}
+ use-underlays-nexthop-weight
+ !
+{% if vars.ipv4_loopbacks %}
+ address-family ipv4 unicast
+  network {{ loopback_v4 }}/32
+{% for i in interfaces if i.active and (vars.server_links or i.class != "server") %}
+  neighbor {{ i.peer_ipv6 }} activate
+{% endfor %}
+ exit-address-family
+ !
+{% endif %}
+ address-family ipv6 unicast
+  network {{ loopback_v6 }}/128
+{% for i in interfaces if i.active and (vars.server_links or i.class != "server") %}
+  neighbor {{ i.peer_ipv6 }} activate
+{% endfor %}
+ exit-address-family
+{% if vars.bmp %}
+{% set modes = [vars.bmp_monitor] if vars.bmp_monitor is string else vars.bmp_monitor %}
+{% for c in workloads if c.kind == "bmp" %}
+ !
+ bmp targets {{ c.name }}
+{% for m in modes %}
+  bmp monitor ipv4 unicast {{ m }}
+  bmp monitor ipv6 unicast {{ m }}
+{% endfor %}
+  bmp connect {{ c.loopback_v6 }} port 1790 min-retry 1000 max-retry 30000 source-interface lo
+ exit
+{% endfor %}
+{% endif %}
+exit

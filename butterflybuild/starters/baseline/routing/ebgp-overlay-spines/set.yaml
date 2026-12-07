@@ -1,0 +1,53 @@
+# Routing set: eBGP overlay between loopbacks, on top of an IS-IS underlay.
+# Applied to a running lab after an IS-IS set, in one command:
+#   butterflybuild routing apply <lab> isis ebgp-overlay-spines
+#   butterflybuild routing apply <lab> isis-tuned ebgp-overlay-spines
+# On its own the sessions never come up: nothing carries the loopbacks.
+#
+# Sessions follow the fabric (leaf - spine - plane router) but run between
+# IPv6 loopbacks (update-source lo, eBGP multihop), which the IS-IS
+# underlay carries. No IPv4 is used for peering.
+#
+# What it carries: each leaf's workload block ([block of 3]:[leaf device
+# id]::/48, e.g. 3fff:3:0101::/48), held up by a blackhole static route
+# and advertised with `network`. The loopbacks stay in IS-IS only.
+#
+# AS numbers and hunt control as ebgp-3-leaf-filter (definitions.txt,
+# dotted form):
+#   plane routers  65001.[plane]000
+#   spines         65002.[pod]000
+#   leaves         65003.[device id]0   e.g. le0101 -> 65003.1010
+# and leaves advertise only routes they originate (AS path ^$).
+
+description: "eBGP overlay between loopbacks (via spines), carrying each leaf's workload block; goes on top of isis or isis-tuned"
+
+needs: [bgpd, staticd]
+
+stacks_on: [isis, isis-tuned]
+
+vars:
+  # Also advertise every router's IPv4 loopback (/32) in BGP, over the
+  # same IPv6 sessions: IPv4 routes with IPv6 next hops (RFC 8950,
+  # `capability extended-nexthop`). IPv4 is never in IS-IS; false leaves
+  # the IPv4 loopbacks unrouted.
+  ipv4_loopbacks: true
+
+  # BMP (RFC 7854): every router streams its BGP state to each workload of
+  # kind `bmp` (a collector; see docs/butterflybuild.md, "BMP collection"),
+  # connecting to its IPv6 loopback from its own (`source-interface lo`:
+  # link addresses aren't routed everywhere). Needs bgpd started with
+  # `-M bmp` (the baseline daemons file does). Sessions come up once this
+  # set routes the collector's loopback.
+  bmp: false
+  # What each router sends, per peer: pre-policy (as received),
+  # post-policy (after inbound policy), loc-rib (its own best paths); one
+  # or several, e.g. --var 'bmp_monitor=[pre-policy, loc-rib]'.
+  bmp_monitor: [pre-policy]
+
+  # TTL for the loopback sessions (neighbor ... ebgp-multihop N). Every
+  # session is to a directly connected router, so 2 is enough while its
+  # link is up; the session then drops with the link. Larger lets a
+  # session survive its link going down by running over other paths in
+  # the underlay (the usual argument for loopback peering), and its
+  # traffic then takes the long way round.
+  ebgp_multihop: 2

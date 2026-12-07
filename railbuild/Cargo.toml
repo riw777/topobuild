@@ -1,0 +1,17 @@
+[package]
+name = "railbuild"
+description = "Builds containerlab rail-only, rail-optimized and multi-plane labs of FRR routers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+topocore.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_norway.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

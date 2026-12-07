@@ -1,0 +1,16 @@
+description: FRR host; BGP with its leaf, advertising its loopbacks and its route set (workloads.yaml `routes:`)
+# Runs FRR (the lab's image, from lab.yaml) with this folder's config.
+binds:
+  frr.conf.j2: /etc/frr/frr.conf
+  daemons: /etc/frr/daemons
+  vtysh.conf: /etc/frr/vtysh.conf
+# The management network, if on, put a default route on eth0; remove it
+# so the static default routes to the leaf are used. Ignore router
+# advertisements: a leaf sends them on a port with a BGP session using
+# extended next hops, and the host would add an address of its own.
+exec:
+  - sh -c "ip route del default; ip -6 route del default; true"
+  - sh -c "for f in /proc/sys/net/ipv6/conf/*/accept_ra; do echo 0 > $f; done"
+# Runs BGP with its leaf: routing sets peer with it (`bgp` on the leaf's
+# workload_ports entry).
+bgp: true

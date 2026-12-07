@@ -1,7 +1,19 @@
-[package]
-name = "topobuild"
+[workspace]
+resolver = "3"
+members = ["core", "butterflybuild", "railbuild"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 
-[dependencies]
+[workspace.dependencies]
+topocore = { path = "core" }
+anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = "3.5.4"
+minijinja = { version = "3.1.0", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_norway = "0.9.42"
+tempfile = "3.27.0"

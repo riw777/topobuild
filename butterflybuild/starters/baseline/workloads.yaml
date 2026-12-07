@@ -1,0 +1,23 @@
+# Workloads: hosts attached to the leaves' workload ports (17-32).
+# Each rule places `count` workloads of one kind (a folder in workloads/)
+# on each leaf picked. See docs/butterflybuild.md, "Workloads".
+#
+#   kind:   folder in workloads/ (linux, frr, or your own)
+#   count:  how many on each leaf (default 1)
+#   leaves: all, podN, podN-M or leaf names (le0101), one or a list
+#           (default all)
+#   attach: single (default) or pair: one link to each leaf of a pair
+#           (le01 + le02, le03 + le04, ...)
+#   routes: a static route set for each workload placed: routes/<name>.conf
+#           (or .conf.j2, rendered per workload); write one with routegen,
+#           e.g. `routegen 10.100.0.0/24 --count 100 > routes/customers.conf`
+#
+# Names are wk[pod][number], numbered from 100 in each pod in leaf and
+# port order, so the same file always gives the same names and addresses.
+# No rules (this file as it is): no workloads.
+#
+# - kind: linux
+#   leaves: all
+# - kind: frr
+#   leaves: [le0101, le0201]
+#   routes: customers

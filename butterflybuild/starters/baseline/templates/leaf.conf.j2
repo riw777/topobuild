@@ -1,0 +1,39 @@
+frr defaults datacenter
+hostname {{ name }}
+! to logs/frr/{{ name }}/frr.log in the lab folder (bound at /var/log/frr)
+log file /var/log/frr/frr.log informational
+log timestamp precision 3
+ipv6 forwarding
+!
+{% for i in interfaces %}
+interface {{ i.name }}
+ description to {{ i.peer.name }}
+ ipv6 address {{ i.ipv6 }}/{{ i.prefix_len }}
+exit
+!
+{% endfor %}
+{% for p in workload_ports %}
+interface {{ p.name }}
+ description to {{ p.peer.name }} ({{ p.kind }})
+ ipv6 address {{ p.ipv6 }}/{{ p.prefix_len }}
+exit
+!
+{% endfor %}
+int lo
+ ip address {{ loopback_v4 }}/32
+ ipv6 address {{ loopback_v6 }}/128
+exit
+!
+{% if workload_ports %}
+! Workload addresses (on their lo) via each workload's link address;
+! IPv4 too: workload links have IPv6 addresses only. The interface is
+! named so the route goes when the port is down; otherwise the next hop
+! would resolve through any covering route (a routing set's blackhole
+! for the workload block) and the leaf would go on advertising it.
+{% for p in workload_ports %}
+ip route {{ p.peer.loopback_v4 }}/32 {{ p.peer_ipv6 }} {{ p.name }}
+ipv6 route {{ p.peer.loopback_v6 }}/128 {{ p.peer_ipv6 }} {{ p.name }}
+{% endfor %}
+!
+{% endif %}
+exit

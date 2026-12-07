@@ -1,0 +1,15 @@
+description: ExaBGP host; BGP with its leaf, routes announced and withdrawn at runtime (exabgpcli)
+# Build the image first (the Dockerfile is in this folder):
+#   docker build -t lab-exabgp:24.04 workloads/exabgp
+image: lab-exabgp:24.04
+# The container runs ExaBGP (start.sh); setup.sh adds the addresses and
+# routes once the links exist. ExaBGP retries its session until then.
+cmd: sh /etc/topobuild/start.sh
+binds:
+  start.sh: /etc/topobuild/start.sh
+  setup.sh.j2: /etc/topobuild/setup.sh
+  exabgp.conf.j2: /etc/exabgp/exabgp.conf
+exec:
+  - sh /etc/topobuild/setup.sh
+# Runs BGP with its leaf: routing sets peer with it.
+bgp: true

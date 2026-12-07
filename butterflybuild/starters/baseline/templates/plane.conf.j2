@@ -1,0 +1,24 @@
+frr defaults datacenter
+hostname {{ name }}
+! to logs/frr/{{ name }}/frr.log in the lab folder (bound at /var/log/frr)
+log file /var/log/frr/frr.log informational
+log timestamp precision 3
+ipv6 forwarding
+!
+{% for i in interfaces %}
+{% if loop.changed(i.peer.pod) %}
+! to pod {{ i.peer.pod | pad }} spines
+!
+{% endif %}
+interface {{ i.name }}
+ description to {{ i.peer.name }}
+ ipv6 address {{ i.ipv6 }}/{{ i.prefix_len }}
+exit
+!
+{% endfor %}
+int lo
+ ip address {{ loopback_v4 }}/32
+ ipv6 address {{ loopback_v6 }}/128
+exit
+!
+exit

@@ -1,0 +1,22 @@
+router isis labnet
+ is-type level-2-only
+ net 49.0001.0012.0012.{{ device_id }}.00
+{% if vars.advertise_passive_only %}
+ advertise-passive-only
+{% endif %}
+exit
+!
+{% for i in interfaces if i.active and (vars.server_links or i.class != "server") %}
+interface {{ i.name }}
+ ipv6 router isis labnet
+ isis network point-to-point
+{% if vars.hello_multiplier %}
+ isis hello-multiplier {{ vars.hello_multiplier }}
+{% endif %}
+exit
+!
+{% endfor %}
+interface lo
+ ipv6 router isis labnet
+ isis passive
+exit

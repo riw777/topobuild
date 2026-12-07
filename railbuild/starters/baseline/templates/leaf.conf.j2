@@ -1,0 +1,25 @@
+frr defaults datacenter
+hostname {{ name }}
+! NIC {{ rail }} of server {{ server_id }} (group {{ group }}): one port per plane
+! to logs/frr/{{ name }}/frr.log in the lab folder (bound at /var/log/frr)
+log file /var/log/frr/frr.log informational
+log timestamp precision 3
+ipv6 forwarding
+!
+{% for i in interfaces %}
+interface {{ i.name }}
+{% if i.class == "server" %}
+ description to {{ i.peer.name }} (NIC {{ i.peer.rail }} of this server)
+{% else %}
+ description to {{ i.peer.name }} (plane {{ i.peer.plane }})
+{% endif %}
+ ipv6 address {{ i.ipv6 }}/{{ i.prefix_len }}
+exit
+!
+{% endfor %}
+int lo
+ ip address {{ loopback_v4 }}/32
+ ipv6 address {{ loopback_v6 }}/128
+exit
+!
+exit

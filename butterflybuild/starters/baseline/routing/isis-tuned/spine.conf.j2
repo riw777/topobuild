@@ -1,0 +1,29 @@
+router isis labnet
+ is-type level-2-only
+ net 49.0001.0010.0010.{{ device_id }}.00
+{% if vars.advertise_passive_only %}
+ advertise-passive-only
+{% endif %}
+{% if vars.spf_tuning %}
+ spf-delay-ietf init-delay 100 short-delay 500 long-delay 5000 holddown 10000 time-to-learn 1000
+ spf-interval 5
+{% endif %}
+{#- Written the way FRR shows it (as one lsp-timers line), so frr-reload.py
+    finds nothing to change on the next apply. #}
+ lsp-timers gen-interval {{ vars.lsp_gen_interval }} refresh-interval {{ vars.lsp_refresh_interval }} max-lifetime {{ vars.lsp_max_lifetime }}
+exit
+!
+{% for i in interfaces if i.active %}
+interface {{ i.name }}
+ ipv6 router isis labnet
+ isis network point-to-point
+{% if vars.hello_multiplier %}
+ isis hello-multiplier {{ vars.hello_multiplier }}
+{% endif %}
+exit
+!
+{% endfor %}
+interface lo
+ ipv6 router isis labnet
+ isis passive
+exit

@@ -1,0 +1,46 @@
+# Routing set: eBGP only, hunt reduction stages 1-2: stage 1 plus NICs pass on only their own and their server-mates' routes.
+# Applied to a running lab with `railbuild routing apply <lab> ebgp-2-nic-filter`
+# (or rendered for a look first with `railbuild routing render`).
+#
+# Hunt reduction, stages 1 and 2: as ebgp-1-fabric-as, and every NIC
+# filters what it advertises:
+#   toward its rail switches: its own routes (^$), and routes its
+#     server-mates originate (learned over a server link, one AS long);
+#   toward a server-mate: its own routes and what it learned from its
+#     rail switches, never what it learned from another server-mate.
+# So no NIC is transit between planes, and in a rail-only lab each server
+# still joins the rails (as PXN does inside real servers). The
+# best-practice set.
+#
+# AS numbers follow railbuild's definitions.txt, in dotted (asdot) form:
+#   fabric routers  65001.[plane]000       e.g. fa0216 -> 65001.2000
+#   rail switches   65002.[device id]      e.g. sp2034 -> 65002.2034
+#   NICs            65003.[device id]      e.g. le01031 -> 65003.1031
+# Sessions run between link addresses (IPv6), on every link (server links
+# too, unless server_links is false); each router advertises its
+# loopbacks.
+
+description: "eBGP only, hunt reduction stages 1-2: stage 1 plus NICs pass on only their own and their server-mates' routes"
+
+needs: [bgpd]
+
+# Knobs. Templates read them as vars.<name>; override one for a single
+# run with --var name=value.
+vars:
+  # Also advertise every router's IPv4 loopback (/32) in BGP, over the
+  # same IPv6 sessions: IPv4 routes with IPv6 next hops (RFC 8950,
+  # `capability extended-nexthop`). false leaves the IPv4 loopbacks
+  # unrouted.
+  ipv4_loopbacks: true
+
+  # Run BGP on the links between a server's NICs, when the lab has them.
+  # false: rails meet only through the fabric (a rail-only lab then can't
+  # reach across rails).
+  server_links: true
+
+  # BMP (RFC 7854): every router streams its BGP state to each workload of
+  # kind `bmp`. railbuild labs have no workloads yet, so this does nothing
+  # for now; kept so the sets match the butterfly's.
+  bmp: false
+  # What each router sends, per peer: pre-policy, post-policy, loc-rib.
+  bmp_monitor: [pre-policy]

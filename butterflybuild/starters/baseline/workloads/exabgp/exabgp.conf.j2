@@ -1,0 +1,40 @@
+# {{ name }}: ExaBGP. Rendered by butterflybuild from workloads/{{ kind }}/exabgp.conf.j2.
+#
+# AS numbers are written as plain numbers (ExaBGP doesn't read dotted
+# ones): this workload is 65004.[device id] = 65004 * 65536 + {{ device_id | int }};
+# the leaf is 65003.[device id]0, as in every BGP routing set in the
+# baseline starter. IPv4 routes have IPv6 next hops (RFC 8950).
+#
+# Announced from the start: the loopbacks, and the route set if its rule
+# has one ({{ routes or "none" }}). More at runtime, e.g.
+#   docker exec <container> exabgpcli announce route 10.101.0.0/24 next-hop self
+#   docker exec <container> exabgpcli announce attributes next-hop self nlri 10.102.0.0/24 10.102.1.0/24
+#   docker exec <container> exabgpcli withdraw route 10.101.0.0/24 next-hop self
+#   docker exec <container> exabgpcli show adj-rib out
+{% for i in interfaces %}
+
+neighbor {{ i.peer_ipv6 }} {
+  description "{{ i.peer.name }} {{ i.peer_interface }}";
+  router-id {{ loopback_v4 }};
+  local-address {{ i.ipv6 }};
+  local-as {{ 65004 * 65536 + (device_id | int) }};
+  peer-as {{ 65003 * 65536 + (i.peer.device_id | int) * 10 }};
+  nexthop {
+    ipv4 unicast ipv6;
+  }
+  family {
+    ipv4 unicast;
+    ipv6 unicast;
+  }
+  static {
+    route {{ loopback_v4 }}/32 next-hop {{ i.ipv6 }};
+    route {{ loopback_v6 }}/128 next-hop {{ i.ipv6 }};
+{% for line in static_routes | lines %}
+{% set w = line | split %}
+{% if w | length >= 3 and w[0] in ["ip", "ipv6"] and w[1] == "route" %}
+    route {{ w[2] }} next-hop {{ i.ipv6 }};
+{% endif %}
+{% endfor %}
+  }
+}
+{% endfor %}

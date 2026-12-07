@@ -1,0 +1,4 @@
+# Test fixture: templates print the extra variables routing templates get.
+description: test set showing routing template variables
+vars:
+  label: hello
