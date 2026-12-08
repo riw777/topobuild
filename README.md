@@ -12,8 +12,7 @@ topology so far, each with its own program:
   global links, one between each pair of groups, around 256 routers
   (512 at most).
 
-Others (a classic leaf-spine, small provider, ...) are planned. All the programs have the same
-commands; the examples below use `butterflybuild`.
+All the programs have the same commands; the examples below use `butterflybuild`.
 
 Each lab is a folder of editable templates for the routers' base
 configuration. Labs can change those templates freely, including doing
