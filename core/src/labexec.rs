@@ -335,11 +335,13 @@ pub fn run(nodes: &[&Node], args: &[String], parallel: usize, timeout: Duration)
     })
 }
 
-/// File name for a node's output: `.json` if it is JSON (e.g. a vtysh
-/// `show ... json`), else `.txt`.
+/// File name for a node's output: `.json` if it is a JSON object or array
+/// (e.g. a vtysh `show ... json`), else `.txt`.
 pub fn output_name(node: &str, stdout: &[u8]) -> String {
-    let json = !stdout.iter().all(u8::is_ascii_whitespace)
-        && serde_json::from_slice::<serde_json::Value>(stdout).is_ok();
+    let first = stdout.iter().find(|b| !b.is_ascii_whitespace()).copied();
+    let json = matches!(first, Some(b'{' | b'['))
+        && serde_json::from_slice::<serde_json::Value>(stdout)
+            .is_ok_and(|v| v.is_object() || v.is_array());
     format!("{node}.{}", if json { "json" } else { "txt" })
 }
 
@@ -480,6 +482,9 @@ mod tests {
         assert_eq!(output_name("le0101", b"{\"a\": 1}\n"), "le0101.json");
         assert_eq!(output_name("le0101", b"[]"), "le0101.json");
         assert_eq!(output_name("le0101", b"BGP summary\n"), "le0101.txt");
+        assert_eq!(output_name("le0101", b"0\n"), "le0101.txt");
+        assert_eq!(output_name("le0101", b"true\n"), "le0101.txt");
+        assert_eq!(output_name("le0101", b"null\n"), "le0101.txt");
         assert_eq!(output_name("le0101", b""), "le0101.txt");
         assert_eq!(output_name("le0101", b"\n"), "le0101.txt");
     }

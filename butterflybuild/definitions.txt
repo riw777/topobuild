@@ -140,11 +140,13 @@ wiring is described in the "sizing" section above
 workload connections (leaf to workload)
 each workload port on a leaf (eth17-32) has its own /64, named by the
 leaf and the port, so the subnet already says which pod the workload is
-in; the workload's end uses only its workload number as the host part
-3fff:3:[leaf device id]:[leaf port number]::[leaf device id or workload number]/64
+in; the leaf's end uses its device id (`::[leaf device id]`) and the
+workload's end uses `::1:[workload number]` (so `::1:101` cannot collide
+with leaf `::0101`)
+3fff:3:[leaf device id]:[leaf port number]::[leaf device id | 1:workload number]/64
  example: le0101 eth17 <-> wk01100 eth01
    le0101   3fff:3:0101:17::0101/64
-   wk01100  3fff:3:0101:17::100/64
+   wk01100  3fff:3:0101:17::1:100/64
 so all of a leaf's workload subnets fall in 3fff:3:[leaf device id]::/48
 (its workload block, advertised by the overlay routing sets)
 a workload attached to two leaves (dual-homed) has an address on each
@@ -156,7 +158,7 @@ IPv4 routes use IPv6 next hops in both directions:
  workload: default route via the leaf's link address
    ip route add default via inet6 3fff:3:0101:17::0101 dev eth01
  leaf, plain Linux host: static route to the workload's /32 via the
- workload's link address (FRR: ip route 10.12.1.0/32 3fff:3:0101:17::100)
+ workload's link address (FRR: ip route 10.12.1.0/32 3fff:3:0101:17::1:100)
  leaf, FRR workload: learned over BGP with an IPv6 next hop (RFC 8950)
 
 pod loopback interface (leaf and spine)

@@ -78,7 +78,7 @@ struct LinkVars {
 #[derive(Serialize)]
 struct TopologyVars<'a> {
     name: &'a str,
-    image: &'a str,
+    image: String,
     mgmt_ipv4_subnet: String,
     mgmt_ipv6_subnet: String,
     management: bool,
@@ -94,6 +94,10 @@ struct TopologyVars<'a> {
 
 fn quoted(s: &str) -> String {
     serde_json::to_string(s).expect("strings serialize")
+}
+
+fn quoted_labels(labels: &[(String, String)]) -> Vec<(String, String)> {
+    labels.iter().map(|(k, v)| (quoted(k), quoted(v))).collect()
 }
 
 fn endpoint(e: &End) -> String {
@@ -126,7 +130,7 @@ pub fn render_topology(
     }
     let vars = TopologyVars {
         name,
-        image: &settings.image,
+        image: quoted(&settings.image),
         mgmt_ipv4_subnet: settings.mgmt_ipv4.to_string(),
         mgmt_ipv6_subnet: settings.mgmt_ipv6(),
         management: settings.management,
@@ -138,7 +142,7 @@ pub fn render_topology(
             .map(|n| NodeVars {
                 name: n.name.clone(),
                 role: n.role.clone(),
-                labels: n.labels.clone(),
+                labels: quoted_labels(&n.labels),
             })
             .collect(),
         kinds: kinds
@@ -175,12 +179,13 @@ pub fn render_topology(
                         .collect(),
                     name,
                     kind: w.kind.clone(),
-                    labels: w
-                        .labels
-                        .iter()
-                        .cloned()
-                        .chain([("workload-kind".to_string(), w.kind.clone())])
-                        .collect(),
+                    labels: quoted_labels(
+                        &w.labels
+                            .iter()
+                            .cloned()
+                            .chain([("workload-kind".to_string(), w.kind.clone())])
+                            .collect::<Vec<_>>(),
+                    ),
                 }
             })
             .collect(),

@@ -146,21 +146,33 @@ impl RouteSet {
         let first = value(self.start.addr) >> host.min(127);
         let first = if host == 128 { 0 } else { first };
         // Prefixes of this length in the address space: 2^len.
-        let room = if self.start.len == 128 {
-            u128::MAX
+        if self.start.len == 128 {
+            let remaining = u128::MAX - first;
+            if (self.count as u128 - 1) > remaining {
+                let room = remaining + 1;
+                bail!(
+                    "{} prefixes of /{} from {}/{} run past the end of the {} address space \
+                     (room for {room})",
+                    self.count,
+                    self.start.len,
+                    self.start.addr,
+                    self.start.len,
+                    family(self.start.addr)
+                );
+            }
         } else {
-            (1u128 << self.start.len) - first
-        };
-        if self.start.len < 128 && (self.count as u128) > room {
-            bail!(
-                "{} prefixes of /{} from {}/{} run past the end of the {} address space \
-                 (room for {room})",
-                self.count,
-                self.start.len,
-                self.start.addr,
-                self.start.len,
-                family(self.start.addr)
-            );
+            let room = (1u128 << self.start.len) - first;
+            if (self.count as u128) > room {
+                bail!(
+                    "{} prefixes of /{} from {}/{} run past the end of the {} address space \
+                     (room for {room})",
+                    self.count,
+                    self.start.len,
+                    self.start.addr,
+                    self.start.len,
+                    family(self.start.addr)
+                );
+            }
         }
         Ok((0..self.count as u128)
             .map(|i| Prefix {
@@ -266,6 +278,30 @@ mod tests {
             .to_string();
         assert!(e.contains("room for 1"), "{e}");
         assert_eq!(set("ffff::/128", 1).prefixes().unwrap().len(), 1);
+        assert_eq!(
+            set("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128", 1)
+                .prefixes()
+                .unwrap()
+                .len(),
+            1
+        );
+        let e = set("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128", 2)
+            .prefixes()
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("room for 1"), "{e}");
+        assert_eq!(
+            set("ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe/128", 2)
+                .prefixes()
+                .unwrap()
+                .len(),
+            2
+        );
+        let e = set("ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe/128", 3)
+            .prefixes()
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("room for 2"), "{e}");
         assert_eq!(
             set("::/128", 3).prefixes().unwrap()[2].addr.to_string(),
             "::2"

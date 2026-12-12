@@ -29,15 +29,32 @@ fn read_setting(key: &str) -> Option<u32> {
 /// IPv6 neighbor entries a lab can use: each link end learns its peer's
 /// global and link-local address, plus one management entry per router.
 pub fn neighbor_entries_needed(links: usize, routers: usize) -> u32 {
-    (2 * 2 * links + routers) as u32
+    let total = links.saturating_mul(4).saturating_add(routers);
+    u32::try_from(total).unwrap_or(u32::MAX)
+}
+
+/// Neighbor table thresholds that cover `needed` entries, never below
+/// RECOMMENDED.
+fn target_thresholds(needed: u32) -> [(&'static str, u32); 3] {
+    let thresh3 = needed
+        .checked_next_power_of_two()
+        .unwrap_or(u32::MAX)
+        .max(RECOMMENDED[2].1);
+    let thresh2 = (thresh3 / 2).max(RECOMMENDED[1].1);
+    let thresh1 = (thresh3 / 4).max(RECOMMENDED[0].1);
+    [
+        (RECOMMENDED[0].0, thresh1),
+        (RECOMMENDED[1].0, thresh2),
+        (RECOMMENDED[2].0, thresh3),
+    ]
 }
 
 fn limit() -> Option<u32> {
     read_setting(RECOMMENDED[2].0)
 }
 
-fn fix_text() -> String {
-    let set: Vec<String> = RECOMMENDED
+fn fix_text(needed: u32) -> String {
+    let set: Vec<String> = target_thresholds(needed)
         .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect();
@@ -64,7 +81,7 @@ pub fn neighbor_table_warning(needed: u32) -> Option<String> {
             "warning: this lab needs up to {needed} IPv6 neighbor entries, but the host \
              allows {limit} (net.ipv6.neigh.default.gc_thresh3); links will fail once the \
              table fills. {}",
-            fix_text()
+            fix_text(needed)
         )
     })
 }
@@ -77,7 +94,7 @@ fn running_as_root() -> bool {
 }
 
 /// Make sure the neighbor table can hold `needed` entries. As root, raise
-/// any setting below RECOMMENDED (never lowers one) and return what changed;
+/// any setting below the target (never lowers one) and return what changed;
 /// otherwise fail with instructions.
 pub fn ensure_neighbor_limits(needed: u32) -> Result<Vec<String>> {
     let Some(current) = limit() else {
@@ -91,11 +108,11 @@ pub fn ensure_neighbor_limits(needed: u32) -> Result<Vec<String>> {
             "this lab needs up to {needed} IPv6 neighbor entries, but the host allows \
              {current} (net.ipv6.neigh.default.gc_thresh3); about half the links would \
              not work.\n\n{}",
-            fix_text()
+            fix_text(needed)
         );
     }
     let mut changed = Vec::new();
-    for (key, want) in RECOMMENDED {
+    for (key, want) in target_thresholds(needed) {
         let have = read_setting(key).unwrap_or(0);
         if have < want {
             fs::write(proc_path(key), want.to_string())
@@ -141,5 +158,14 @@ mod tests {
             proc_path("net.ipv6.neigh.default.gc_thresh3"),
             "/proc/sys/net/ipv6/neigh/default/gc_thresh3"
         );
+    }
+
+    #[test]
+    fn thresholds_scale_above_recommended() {
+        assert_eq!(target_thresholds(4176), RECOMMENDED);
+        let big = target_thresholds(165_120);
+        assert_eq!(big[0].1, 65536);
+        assert_eq!(big[1].1, 131072);
+        assert_eq!(big[2].1, 262144);
     }
 }

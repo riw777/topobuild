@@ -134,7 +134,7 @@ impl RoutingSet {
             let path = dir.join(&file_name);
             let source =
                 fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-            uses_active |= source.contains("active");
+            uses_active |= source.contains(".active");
             env.add_template_owned(file_name, source)
                 .with_context(|| format!("in template {}", path.display()))?;
         }

@@ -31,6 +31,8 @@ $r --reload --confdir $d $d/frr.conf 2>&1
 echo "@@status $?"
 echo @@after
 $r --test --confdir $d $d/frr.conf 2>&1
+echo "@@after_status $?"
+exit 0
 "#;
 
 /// Script that only asks frr-reload.py what would change.
@@ -163,7 +165,10 @@ pub fn result_from_output(router: &str, out: &str) -> RouterResult {
     let before = Plan::parse(section(out, "@@before", Some("@@reload")));
     let reload = section(out, "@@reload", Some("@@status"));
     let status = section(out, "@@status", Some("@@after")).trim().to_string();
-    let after = Plan::parse(section(out, "@@after", None));
+    let after_raw = section(out, "@@after", Some("@@after_status"));
+    let after = Plan::parse(after_raw);
+    let after_status = section(out, "@@after_status", None).trim();
+    let after_failed = !after_status.is_empty() && after_status != "0";
 
     let leftovers: Vec<String> = after
         .real_differences()
@@ -174,20 +179,28 @@ pub fn result_from_output(router: &str, out: &str) -> RouterResult {
     let mut failure = None;
     if !before.errors.is_empty() {
         failure = Some(format!("config rejected: {}", before.errors.join("; ")));
-    } else if !after.errors.is_empty() || (!reload_ok && !leftovers.is_empty()) {
-        // The reload went wrong and the config doesn't match: show why.
+    } else if !after.errors.is_empty() || after_failed || (!reload_ok && !leftovers.is_empty()) {
+        // The reload went wrong and the config doesn't match (or the post-reload check failed): show why.
         let why: Vec<&str> = reload
             .lines()
-            .filter(|l| l.contains("failed") || l.contains("Error") || l.contains("Exception"))
+            .chain(after_raw.lines())
+            .filter(|l| {
+                l.contains("failed")
+                    || l.contains("Error")
+                    || l.contains("Exception")
+                    || l.contains("not found")
+            })
             .take(3)
             .collect();
+        let code = if !status.is_empty() && status != "0" {
+            status.as_str()
+        } else if after_failed {
+            after_status
+        } else {
+            "unknown"
+        };
         failure = Some(format!(
-            "frr-reload.py failed (status {}): {}",
-            if status.is_empty() {
-                "unknown"
-            } else {
-                &status
-            },
+            "frr-reload.py failed (status {code}): {}",
             if why.is_empty() {
                 "no reason given".to_string()
             } else {
@@ -351,10 +364,17 @@ ipv6 forwarding
         let r = result_from_output("x", complained);
         assert!(r.failure.is_none() && r.reload_complained, "{r:?}");
 
-        let leftover = "@@before\n@@reload\n@@status 0\n@@after\nLines To Add\n============\nrouter isis labnet\n lsp-gen-interval 5\nexit\n";
+        let leftover = "@@before\n@@reload\n@@status 0\n@@after\nLines To Add\n============\nrouter isis labnet\n lsp-gen-interval 5\nexit\n@@after_status 0\n";
         assert_eq!(
             result_from_output("x", leftover).leftovers,
             ["lsp-gen-interval 5"]
         );
+
+        // Missing binary / crash without timestamped ERROR log lines is still caught.
+        let missing = "@@before\nsh: /usr/lib/frr/frr-reload.py: not found\n\
+                       @@reload\nsh: /usr/lib/frr/frr-reload.py: not found\n@@status 127\n\
+                       @@after\nsh: /usr/lib/frr/frr-reload.py: not found\n@@after_status 127\n";
+        let f = result_from_output("x", missing).failure.unwrap();
+        assert!(f.contains("status 127") && f.contains("not found"), "{f}");
     }
 }

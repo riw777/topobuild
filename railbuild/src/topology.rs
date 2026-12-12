@@ -225,7 +225,7 @@ pub fn links(size: &Size, prefix: &Ipv6Prefix) -> Vec<PlannedLink> {
                     let spine = Node::Spine { plane, group, rail };
                     let subnet = format!("{}:{}:{sid}::", prefix.block(0x1), spine.device_id());
                     out.push(PlannedLink {
-                        a: end(nic, plane, format!("{subnet}{sid}")),
+                        a: end(nic, plane, format!("{subnet}{sid}:{rail}")),
                         b: end(spine, server, format!("{subnet}{}", spine.device_id())),
                         class: RAIL,
                     });
@@ -439,5 +439,6 @@ pub fn topology(size: &Size, prefix: Ipv6Prefix) -> Topology {
             .collect(),
         workloads: Vec::new(),
         plan: plan(size),
+        warnings: size.warning().into_iter().collect(),
     }
 }

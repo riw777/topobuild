@@ -150,9 +150,10 @@ kinds (the second group's low 8 bits, as in the butterfly)
 
 NIC to rail switch
 3fff:1:[rail switch id]:[server id]::[local host part]/64
- the NIC's host part is its server id, the rail switch's its own id
+ the NIC's host part is `[server id]:[rail]` (so it never collides with a
+ rail switch id such as 1111 in group 11), the rail switch's its own id
  example: le01031 eth01 <-> sp1011 eth03
-   le01031  3fff:1:1011:0103::0103/64
+   le01031  3fff:1:1011:0103::0103:1/64
    sp1011   3fff:1:1011:0103::1011/64
 
 rail switch to fabric router

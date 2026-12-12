@@ -103,7 +103,7 @@ fn multi_plane_builds_and_renders() {
         le.starts_with("frr defaults datacenter\nhostname le01031\n"),
         "{le}"
     );
-    assert!(le.contains("interface eth01\n description to sp1011 (plane 1)\n ipv6 address 3fff:1:1011:0103::0103/64"), "{le}");
+    assert!(le.contains("interface eth01\n description to sp1011 (plane 1)\n ipv6 address 3fff:1:1011:0103::0103:1/64"), "{le}");
     assert!(
         le.contains(" ip address 10.1.3.1/32\n ipv6 address 3fff:10:10:0103::1/128"),
         "{le}"

@@ -57,7 +57,7 @@ fn builds_starter_kinds() {
     for line in [
         "ip address add 10.12.1.0/32 dev lo",
         "ip address add 3fff:12:12:01:100::100/128 dev lo nodad",
-        "ip address add 3fff:3:0101:17::100/64 dev eth01 nodad",
+        "ip address add 3fff:3:0101:17::1:100/64 dev eth01 nodad",
         "ip -6 route replace default via 3fff:3:0101:17::0101 dev eth01\n",
         "ip -4 route replace default via inet6 3fff:3:0101:17::0101 dev eth01 src 10.12.1.0",
     ] {
@@ -66,7 +66,7 @@ fn builds_starter_kinds() {
 
     let frr = fs::read_to_string(out.join("wk02100/frr.conf")).unwrap();
     assert!(frr.contains("hostname wk02100"));
-    assert!(frr.contains(" ipv6 address 3fff:3:0201:17::100/64"));
+    assert!(frr.contains(" ipv6 address 3fff:3:0201:17::1:100/64"));
     assert!(frr.contains("ip route 0.0.0.0/0 3fff:3:0201:17::0201 eth01"));
     let daemons = fs::read_to_string(out.join("wk02100/daemons")).unwrap();
     assert!(daemons.contains("bgpd=yes"));
@@ -75,8 +75,8 @@ fn builds_starter_kinds() {
     let leaf = fs::read_to_string(lab.build_dir().join("configs/le0101/frr.conf")).unwrap();
     for line in [
         "interface eth17\n description to wk01100 (linux)\n ipv6 address 3fff:3:0101:17::0101/64\n",
-        "ip route 10.12.1.0/32 3fff:3:0101:17::100 eth17\n",
-        "ipv6 route 3fff:12:12:01:100::100/128 3fff:3:0101:17::100 eth17\n",
+        "ip route 10.12.1.0/32 3fff:3:0101:17::1:100 eth17\n",
+        "ipv6 route 3fff:12:12:01:100::100/128 3fff:3:0101:17::1:100 eth17\n",
     ] {
         assert!(leaf.contains(line), "{line}\n{leaf}");
     }
@@ -127,7 +127,7 @@ fn errors_name_the_problem() {
         "{:#}",
         butterflybuild::placement::place_workloads(&lab, &sizing).unwrap_err()
     );
-    assert!(e.contains("windows, plan9"), "{e}");
+    assert!(e.contains("plan9, windows"), "{e}");
 
     // A kind binding a file it doesn't have.
     let (_tmp, lab) = lab_with("- kind: linux\n  leaves: le0101\n");
@@ -157,7 +157,7 @@ fn routing_sets_follow_workload_statics() {
     assert!(text.contains("hostname le0101"));
     let (base, set) = text.split_once("! routing set: isis").unwrap();
     assert!(
-        base.contains("ip route 10.12.1.0/32 3fff:3:101:17::100"),
+        base.contains("ip route 10.12.1.0/32 3fff:3:101:17::1:100"),
         "{base}"
     );
     let last = base
@@ -166,7 +166,7 @@ fn routing_sets_follow_workload_statics() {
         .find(|l| !l.trim().is_empty() && !l.starts_with('!'));
     assert_eq!(
         last,
-        Some("ipv6 route 3fff:12:12:1:100::100/128 3fff:3:101:17::100 eth17"),
+        Some("ipv6 route 3fff:12:12:1:100::100/128 3fff:3:101:17::1:100 eth17"),
         "{base}"
     );
     assert!(set.contains("router isis labnet"));
@@ -278,24 +278,24 @@ fn bgp_sets_with_workloads() {
         // wk01100 = frr (bgp) on eth17, wk01101 = linux on eth18.
         for line in [
             "ipv6 route 3fff:3:101::/48 blackhole\n",
-            " neighbor 3fff:3:101:17::100 remote-as 65004.1100\n",
-            " neighbor 3fff:3:101:17::100 capability extended-nexthop\n",
+            " neighbor 3fff:3:101:17::1:100 remote-as 65004.1100\n",
+            " neighbor 3fff:3:101:17::1:100 capability extended-nexthop\n",
             "  network 10.12.1.0/32\n",
             "  network 10.12.1.1/32\n",
             "  network 3fff:3:101::/48\n",
             "  network 3fff:12:12:1:100::100/128\n",
             "  network 3fff:12:12:1:101::101/128\n",
-            "  neighbor 3fff:3:101:17::100 activate\n",
+            "  neighbor 3fff:3:101:17::1:100 activate\n",
         ] {
             assert!(part.contains(line), "{set}: {line}\n{part}");
         }
         assert!(
-            !part.contains("3fff:3:101:18::101 "),
+            !part.contains("3fff:3:101:18::1:101 "),
             "{set}: no session with linux"
         );
         let filtered = set == "ebgp-3-leaf-filter" || set == "ebgp-overlay-spines";
         assert_eq!(
-            part.contains("  neighbor 3fff:3:101:17::100 route-map from-workload in\n")
+            part.contains("  neighbor 3fff:3:101:17::1:100 route-map from-workload in\n")
                 && part
                     .contains("route-map local-only permit 20\n match community from-workload\n"),
             filtered,
@@ -327,12 +327,12 @@ fn exabgp_kind() {
     let conf = fs::read_to_string(out.join("exabgp.conf")).unwrap();
     for line in [
         "neighbor 3fff:3:0101:17::0101 {\n",
-        "  local-address 3fff:3:0101:17::100;\n",
+        "  local-address 3fff:3:0101:17::1:100;\n",
         "  local-as 4260103244;\n", // 65004.1100
         "  peer-as 4260037618;\n",  // 65003.1010
-        "    route 10.12.1.0/32 next-hop 3fff:3:0101:17::100;\n",
-        "    route 10.100.0.0/24 next-hop 3fff:3:0101:17::100;\n",
-        "    route 3fff:f00::/48 next-hop 3fff:3:0101:17::100;\n",
+        "    route 10.12.1.0/32 next-hop 3fff:3:0101:17::1:100;\n",
+        "    route 10.100.0.0/24 next-hop 3fff:3:0101:17::1:100;\n",
+        "    route 3fff:f00::/48 next-hop 3fff:3:0101:17::1:100;\n",
     ] {
         assert!(conf.contains(line), "{line}\n{conf}");
     }
@@ -346,7 +346,7 @@ fn exabgp_kind() {
         .unwrap()
         .text;
     assert!(
-        leaf.contains(" neighbor 3fff:3:101:17::100 remote-as 65004.1100\n"),
+        leaf.contains(" neighbor 3fff:3:101:17::1:100 remote-as 65004.1100\n"),
         "{leaf}"
     );
 }
@@ -362,8 +362,8 @@ fn pairs_use_both_leaves() {
     let out = lab.build_dir().join("workloads");
     let setup = fs::read_to_string(out.join("wk01100/setup.sh")).unwrap();
     for line in [
-        "ip address add 3fff:3:0101:17::100/64 dev eth01 nodad\n",
-        "ip address add 3fff:3:0102:17::100/64 dev eth02 nodad\n",
+        "ip address add 3fff:3:0101:17::1:100/64 dev eth01 nodad\n",
+        "ip address add 3fff:3:0102:17::1:100/64 dev eth02 nodad\n",
         "ip -6 route replace default nexthop via 3fff:3:0101:17::0101 dev eth01 \
          nexthop via 3fff:3:0102:17::0102 dev eth02\n",
         "ip -4 route replace default src 10.12.1.0 nexthop via inet6 3fff:3:0101:17::0101 dev eth01 \
@@ -383,8 +383,8 @@ fn pairs_use_both_leaves() {
     }
     // Each leaf addresses its own link and routes to the workload's loopback.
     for (leaf, addr) in [
-        ("le0103", "3fff:3:0103:17::101"),
-        ("le0104", "3fff:3:0104:17::101"),
+        ("le0103", "3fff:3:0103:17::1:101"),
+        ("le0104", "3fff:3:0104:17::1:101"),
     ] {
         let c = fs::read_to_string(lab.build_dir().join("configs").join(leaf).join("frr.conf"))
             .unwrap();

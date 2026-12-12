@@ -112,9 +112,6 @@ Typical use: new -> edit lab.yaml and templates -> build -> deploy -> ... -> des
 
     fn topology(_lab: &Lab, settings: &Settings, _args: &BuildArgs) -> Result<Topology> {
         let size = size(settings)?;
-        if let Some(w) = size.warning() {
-            eprintln!("{w}");
-        }
         Ok(topology::topology(&size, settings.ipv6_prefix))
     }
 }

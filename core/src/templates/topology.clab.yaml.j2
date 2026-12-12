@@ -44,7 +44,7 @@ topology:
       group: {{ n.role }}
       labels:
 {% for k, v in n.labels %}
-        {{ k }}: "{{ v }}"
+        {{ k }}: {{ v }}
 {% endfor %}
       binds:
         - configs/{{ n.name }}/frr.conf:/etc/frr/frr.conf:ro
@@ -55,7 +55,7 @@ topology:
       group: workload-{{ w.kind }}
       labels:
 {% for k, v in w.labels %}
-        {{ k }}: "{{ v }}"
+        {{ k }}: {{ v }}
 {% endfor %}
 {% if w.binds %}
       binds:

@@ -125,7 +125,8 @@ fn parse_meminfo(text: &str) -> Option<f64> {
             .parse()
             .ok()
     };
-    Some(field("MemAvailable:")? / field("MemTotal:")?)
+    let total = field("MemTotal:")?;
+    (total > 0.0).then(|| field("MemAvailable:").map(|avail| avail / total))?
 }
 
 /// Routes per type: (type, in the RIB, in the FIB).
@@ -173,6 +174,15 @@ pub struct Tracker {
     /// (time, CPUs) of every CPU reading.
     cpu: Vec<(f64, f64)>,
     pub peak_cpus: f64,
+}
+
+/// How a step settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    /// CPU stayed under the threshold and route counts stayed unchanged for `quiet`.
+    Quiet,
+    /// CPU stayed flat above the threshold with route counts unchanged for `2 * quiet`.
+    Plateau,
 }
 
 impl Tracker {
@@ -233,7 +243,18 @@ impl Tracker {
     /// Settled: CPU under the threshold and counts unchanged for `quiet`;
     /// or a plateau (see `plateau`).
     pub fn settled(&self, t: f64) -> bool {
-        t - self.last_change >= self.quiet || self.plateau(t)
+        self.settled_how(t).is_some()
+    }
+
+    /// Whether and how the lab has settled at `t`.
+    pub fn settled_how(&self, t: f64) -> Option<Settled> {
+        if self.quiet <= 0.0 || t - self.last_change >= self.quiet {
+            Some(Settled::Quiet)
+        } else if self.plateau(t) {
+            Some(Settled::Plateau)
+        } else {
+            None
+        }
     }
 
     /// The lab has settled at a higher CPU level than the threshold allows:
@@ -245,12 +266,14 @@ impl Tracker {
     /// storm doesn't look like this: counts change, or CPU swings.
     pub fn plateau(&self, t: f64) -> bool {
         let q = self.quiet;
-        if t - self.last_routes_change < 2.0 * q {
+        if q <= 0.0 || t < 2.0 * q || t - self.last_routes_change < 2.0 * q {
             return false;
         }
         let (now, before) = (self.window(t - q, t), self.window(t - 2.0 * q, t - q));
-        // Most of each window's readings must be there.
-        if (now.len() as f64) < q * 0.8 || (before.len() as f64) < q * 0.8 {
+        // Require readings across both windows, tolerating slow route-count
+        // samples stretching loop iterations past 1 s.
+        let min_samples = ((q / 5.0).ceil() as usize).max(2);
+        if now.len() < min_samples || before.len() < min_samples {
             return false;
         }
         let (m_now, m_before) = (mean(&now), mean(&before));
@@ -307,18 +330,25 @@ pub fn wait(
     let mut next_sample = 0.0;
     let mut usage = cpu.map(LabCpu::usage_usec).unwrap_or_default();
     let mut last = start;
-    let error = loop {
+    let result: Result<Settled, anyhow::Error> = loop {
         let t = start.elapsed().as_secs_f64();
         if t >= next_sample {
-            tracker.routes(t, route_counts(sample));
+            let counts = route_counts(sample);
+            let sampled_at = start.elapsed().as_secs_f64();
+            tracker.routes(sampled_at, counts);
             execs += sample.len();
-            next_sample += SAMPLE_EVERY.as_secs_f64();
+            // Space samples from when the previous sample finished so a slow
+            // sample never causes a back-to-back catch-up storm.
+            next_sample = sampled_at + SAMPLE_EVERY.as_secs_f64();
         }
-        if t > 0.0 && tracker.settled(t) {
-            break None;
+        let t = start.elapsed().as_secs_f64();
+        if t > 0.0
+            && let Some(how) = tracker.settled_how(t)
+        {
+            break Ok(how);
         }
         if crate::interrupt::requested() {
-            break Some(anyhow!(
+            break Err(anyhow!(
                 "stopped (Ctrl-C) while waiting to settle; the routing applied so far stays \
                  on the routers, and running the command again continues from there"
             ));
@@ -334,7 +364,7 @@ pub fn wait(
                     sample.len()
                 ),
             };
-            break Some(anyhow!(
+            break Err(anyhow!(
                 "not settled after {} s: {why}; the routing applied so far stays on the \
                  routers, and running the command again continues from there",
                 options.timeout.as_secs(),
@@ -343,7 +373,7 @@ pub fn wait(
         if let Some(free) = memory_free()
             && free < MIN_MEMORY_FREE
         {
-            break Some(anyhow!(
+            break Err(anyhow!(
                 "host memory is low ({:.0}% available, stopping under {:.0}%); the routing \
                  applied so far stays on the routers",
                 free * 100.0,
@@ -359,15 +389,19 @@ pub fn wait(
         }
         last = now;
     };
+    let (settled_how, error) = match result {
+        Ok(how) => (Some(how), None),
+        Err(e) => (None, Some(e)),
+    };
+    let took = start.elapsed();
     let outcome = Outcome {
-        took: start.elapsed(),
+        took,
         peak_cpus: tracker.peak_cpus,
-        idle_cpus: error
-            .is_none()
-            .then(|| tracker.quiet_cpus(start.elapsed().as_secs_f64()))
+        idle_cpus: settled_how
+            .is_some()
+            .then(|| tracker.quiet_cpus(took.as_secs_f64()))
             .flatten(),
-        plateau: error.is_none()
-            && start.elapsed().as_secs_f64() - tracker.last_change < options.quiet.as_secs_f64(),
+        plateau: settled_how == Some(Settled::Plateau),
         execs,
     };
     (outcome, error)
@@ -384,6 +418,7 @@ mod tests {
         assert_eq!(parse_usage("nothing"), None);
         let mem = "MemTotal:       1000 kB\nMemFree: 10 kB\nMemAvailable:    250 kB\n";
         assert_eq!(parse_meminfo(mem), Some(0.25));
+        assert_eq!(parse_meminfo("MemTotal: 0 kB\nMemAvailable: 0 kB\n"), None);
         assert!((cpus(0, 2_000_000, Duration::from_secs(1)) - 2.0).abs() < 1e-9);
     }
 
@@ -452,6 +487,18 @@ mod tests {
         assert!(!t.plateau(24.0));
         t.cpu(25.0, 3.0);
         assert!(t.plateau(25.0));
+
+        // Slower sampling (every 2 s instead of 1 s) still detects a plateau.
+        let mut t = Tracker::new(1.0, Duration::from_secs(10));
+        t.routes(0.0, counts(10));
+        for s in (2..=20).step_by(2) {
+            t.cpu(s as f64, 3.0);
+        }
+        assert_eq!(t.settled_how(20.0), Some(Settled::Plateau));
+
+        // Zero quiet settles immediately as Quiet, not Plateau.
+        let t = Tracker::new(1.0, Duration::ZERO);
+        assert_eq!(t.settled_how(0.1), Some(Settled::Quiet));
     }
 
     #[test]

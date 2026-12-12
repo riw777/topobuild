@@ -155,6 +155,7 @@ pub fn fabric(topo: &Topology) -> fabric::Topology {
             })
             .collect(),
         plan: plan(topo),
+        warnings: Vec::new(),
     }
 }
 

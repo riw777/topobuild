@@ -22,6 +22,15 @@ pub const FILE: &str = "applied.json";
 pub struct Entry {
     pub sets: Vec<String>,
     pub vars: Vec<String>,
+    /// True when the router only received a subset of its links (e.g.
+    /// `--no-uplinks` or an interrupted staged run): a later full apply
+    /// must still step it rather than treating it as a tweak in place.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub partial: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Default)]
@@ -92,14 +101,29 @@ mod tests {
         let e = Entry {
             sets: vec!["isis".into()],
             vars: vec!["hello_multiplier=20".into()],
+            partial: false,
+        };
+        let p = Entry {
+            sets: vec!["isis".into()],
+            vars: vec![],
+            partial: true,
         };
         a.set("le0101", Some(&e));
         a.set("le0102", Some(&e));
         a.set("le0102", None);
+        a.set("sp0133", Some(&p));
         a.save().unwrap();
         let b = Applied::load(&lab).unwrap();
         assert_eq!(b.get("le0101"), Some(&e));
         assert!(b.get("le0102").is_none());
+        assert_eq!(b.get("sp0133"), Some(&p));
+        // Older applied.json without `partial` still loads with partial = false.
+        fs::write(
+            lab.build_dir().join(FILE),
+            r#"{"le0101":{"sets":["isis"],"vars":[]}}"#,
+        )
+        .unwrap();
+        assert!(!Applied::load(&lab).unwrap().get("le0101").unwrap().partial);
         reset(&lab).unwrap();
         assert!(Applied::load(&lab).unwrap().get("le0101").is_none());
         reset(&lab).unwrap();

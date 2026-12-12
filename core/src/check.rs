@@ -33,23 +33,24 @@ pub type V6 = (Ipv6Addr, u8);
 /// A link end: (router, interface).
 pub type End = (String, String);
 
-/// Interface -> IPv6 address, from an frr.conf (`interface X` or the short
+/// Interface -> IPv6 addresses, from an frr.conf (`interface X` or the short
 /// form `int X`). Interfaces with no IPv6 address are left out.
-pub fn configured_addresses(frr_conf: &str) -> BTreeMap<String, V6> {
-    let mut out = BTreeMap::new();
+pub fn configured_addresses(frr_conf: &str) -> BTreeMap<String, Vec<V6>> {
+    let mut out: BTreeMap<String, Vec<V6>> = BTreeMap::new();
     let mut iface: Option<String> = None;
     for line in frr_conf.lines() {
-        if let Some(name) = line
+        let trimmed = line.trim();
+        if let Some(rest) = line
             .strip_prefix("interface ")
             .or_else(|| line.strip_prefix("int "))
         {
-            iface = Some(name.trim().to_string());
-        } else if line == "exit" {
+            iface = rest.split_whitespace().next().map(str::to_string);
+        } else if trimmed == "exit" || trimmed == "!" {
             iface = None;
-        } else if let (Some(i), Some(a)) = (&iface, line.trim().strip_prefix("ipv6 address "))
+        } else if let (Some(i), Some(a)) = (&iface, trimmed.strip_prefix("ipv6 address "))
             && let Some(v6) = parse_v6(a.trim())
         {
-            out.insert(i.clone(), v6);
+            out.entry(i.clone()).or_default().push(v6);
         }
     }
     out
@@ -61,10 +62,10 @@ fn parse_v6(s: &str) -> Option<V6> {
 }
 
 /// Each workload's planned addresses, from routers.json text: workload ->
-/// interface -> address (its links, and `lo` with its IPv6 loopback).
+/// interface -> addresses (its links, and `lo` with its IPv6 loopback).
 pub fn planned_workload_addresses(
     routers_json: &str,
-) -> Result<BTreeMap<String, BTreeMap<String, V6>>> {
+) -> Result<BTreeMap<String, BTreeMap<String, Vec<V6>>>> {
     let inv: serde_json::Value =
         serde_json::from_str(routers_json).context("routers.json is not JSON")?;
     let mut out = BTreeMap::new();
@@ -74,9 +75,9 @@ pub fn planned_workload_addresses(
     let addr = |v: &serde_json::Value| v.as_str().and_then(|a| a.parse::<Ipv6Addr>().ok());
     for w in list {
         let name = w["name"].as_str().context("workload without a name")?;
-        let mut m = BTreeMap::new();
+        let mut m: BTreeMap<String, Vec<V6>> = BTreeMap::new();
         if let Some(a) = addr(&w["loopback_v6"]) {
-            m.insert("lo".to_string(), (a, 128));
+            m.entry("lo".to_string()).or_default().push((a, 128));
         }
         for i in w["interfaces"].as_array().into_iter().flatten() {
             if let (Some(n), Some(a), Some(l)) = (
@@ -84,7 +85,7 @@ pub fn planned_workload_addresses(
                 addr(&i["ipv6"]),
                 i["prefix_len"].as_u64(),
             ) {
-                m.insert(n.to_string(), (a, l as u8));
+                m.entry(n.to_string()).or_default().push((a, l as u8));
             }
         }
         out.insert(name.to_string(), m);
@@ -206,8 +207,8 @@ impl Target {
 use crate::docker::{PARALLEL, parallel};
 use crate::inventory::container_name as container;
 
-fn exec(lab: &str, router: &str, script: &str) -> Result<String> {
-    crate::docker::exec(&container(lab, router), script, crate::docker::SHOW_TIMEOUT)
+fn exec(lab: &str, router: &str, script: &str, timeout: std::time::Duration) -> Result<String> {
+    crate::docker::exec(&container(lab, router), script, timeout)
 }
 
 #[derive(Debug, Default)]
@@ -258,7 +259,7 @@ pub fn check(build_dir: &Path) -> Result<Report> {
         .collect();
     routers.sort();
 
-    let mut wanted: BTreeMap<String, BTreeMap<String, V6>> = BTreeMap::new();
+    let mut wanted: BTreeMap<String, BTreeMap<String, Vec<V6>>> = BTreeMap::new();
     for r in &routers {
         let path = build_dir.join("configs").join(r).join("frr.conf");
         let text =
@@ -287,20 +288,41 @@ pub fn check(build_dir: &Path) -> Result<Report> {
     // First what every router has (link-local addresses are only known
     // once the lab runs), then the pings.
     let observed: Vec<Result<Observed>> = parallel(&routers, PARALLEL, |r| {
-        Ok(parse_ip_output(&exec(&lab, r, IP_SCRIPT)?))
+        Ok(parse_ip_output(&exec(
+            &lab,
+            r,
+            IP_SCRIPT,
+            crate::docker::SHOW_TIMEOUT,
+        )?))
     });
     let mut seen: BTreeMap<&str, Observed> = BTreeMap::new();
     for (r, o) in routers.iter().zip(observed) {
-        let observed = o?;
+        let observed = match o {
+            Ok(obs) => obs,
+            Err(e) => {
+                report.problems.push(format!("{r}: {e:#}"));
+                continue;
+            }
+        };
         for (iface, want) in &wanted[r] {
+            let mut want_sorted = want.clone();
+            want_sorted.sort();
             match observed.get(iface) {
                 Some(Seen {
                     up: true, global, ..
-                }) if global == &vec![*want] => report.interfaces_ok += 1,
+                }) if {
+                    let mut got = global.clone();
+                    got.sort();
+                    got == want_sorted
+                } =>
+                {
+                    report.interfaces_ok += 1;
+                }
                 Some(Seen { up, global, .. }) => report.problems.push(format!(
-                    "{r} {iface}: want {}/{} up; have {}{}",
-                    want.0,
-                    want.1,
+                    "{r} {iface}: want{} up; have {}{}",
+                    want.iter()
+                        .map(|(a, l)| format!(" {a}/{l}"))
+                        .collect::<String>(),
                     if *up { "up" } else { "down" },
                     global
                         .iter()
@@ -318,7 +340,11 @@ pub fn check(build_dir: &Path) -> Result<Report> {
     // Ping targets per router: the a-end pings the b-end.
     let mut targets: BTreeMap<&str, Vec<(&End, &End, Target)>> = BTreeMap::new();
     for (a, b) in &links {
-        let target = match wanted.get(&b.0).and_then(|m| m.get(&b.1)) {
+        let target = match wanted
+            .get(&b.0)
+            .and_then(|m| m.get(&b.1))
+            .and_then(|v| v.first())
+        {
             Some((addr, _)) => Target::Configured(*addr),
             None => match seen
                 .get(b.0.as_str())
@@ -355,10 +381,26 @@ pub fn check(build_dir: &Path) -> Result<Report> {
                  then echo ok; else echo fail; fi\n"
             );
         }
-        Ok(exec(&lab, r, &script)?.lines().map(|l| l == "ok").collect())
+        // Each failing link can take up to 2 x 2 s; scale timeout so a router
+        // with many settling links isn't cut off early.
+        let timeout = crate::docker::SHOW_TIMEOUT.max(std::time::Duration::from_secs(
+            targets[r].len() as u64 * 5 + 10,
+        ));
+        Ok(exec(&lab, r, &script, timeout)?
+            .lines()
+            .map(|l| l == "ok")
+            .collect())
     });
     for (r, answers) in pingers.iter().zip(answers) {
-        let answers = answers?;
+        let answers = match answers {
+            Ok(a) => a,
+            Err(e) => {
+                report
+                    .problems
+                    .push(format!("{r}: ping check failed: {e:#}"));
+                continue;
+            }
+        };
         for ((a, b, target), ok) in targets[r]
             .iter()
             .zip(answers.iter().chain(std::iter::repeat(&false)))
@@ -386,16 +428,20 @@ mod tests {
 
     #[test]
     fn frr_conf_addresses() {
-        let conf = "frr defaults datacenter\n!\ninterface eth01\n description x\n \
-                    ipv6 address 3fff:1:0133:0101::0101/64\nexit\n!\ninterface eth02\n \
+        let conf = "frr defaults datacenter\n!\ninterface eth01 vrf default\n description x\n \
+                    ipv6 address 3fff:1:0133:0101::0101/64\n \
+                    ipv6 address 3fff:1:0133:0101::2/64\n!\ninterface eth02\n \
                     ip address 10.0.0.1/31\nexit\n!\nint lo\n ipv6 address 3fff:10:10:0101::0101/128\nexit\n";
         let m = configured_addresses(conf);
         assert_eq!(m.len(), 2);
-        assert_eq!(m["lo"], ("3fff:10:10:101::101".parse().unwrap(), 128));
+        assert_eq!(m["lo"], vec![("3fff:10:10:101::101".parse().unwrap(), 128)]);
         assert_eq!(
             m["eth01"],
-            ("3fff:1:133:101::101".parse().unwrap(), 64),
-            "padded and unpadded forms are the same address"
+            vec![
+                ("3fff:1:133:101::101".parse().unwrap(), 64),
+                ("3fff:1:133:101::2".parse().unwrap(), 64),
+            ],
+            "padded and unpadded forms are the same address, multiple addresses kept"
         );
     }
 
@@ -403,11 +449,17 @@ mod tests {
     fn workload_plan() {
         let json = r#"{"routers": [], "workloads": [{"name": "wk01100",
             "loopback_v6": "3fff:12:12:01:100::100",
-            "interfaces": [{"name": "eth01", "ipv6": "3fff:3:0101:17::100", "prefix_len": 64}]}]}"#;
+            "interfaces": [{"name": "eth01", "ipv6": "3fff:3:0101:17::1:100", "prefix_len": 64}]}]}"#;
         let m = planned_workload_addresses(json).unwrap();
         let w = &m["wk01100"];
-        assert_eq!(w["lo"], ("3fff:12:12:1:100::100".parse().unwrap(), 128));
-        assert_eq!(w["eth01"], ("3fff:3:101:17::100".parse().unwrap(), 64));
+        assert_eq!(
+            w["lo"],
+            vec![("3fff:12:12:1:100::100".parse().unwrap(), 128)]
+        );
+        assert_eq!(
+            w["eth01"],
+            vec![("3fff:3:101:17::1:100".parse().unwrap(), 64)]
+        );
         // Labs built before workloads existed have no list.
         assert!(
             planned_workload_addresses(r#"{"routers": []}"#)

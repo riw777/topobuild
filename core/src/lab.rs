@@ -343,9 +343,11 @@ impl Lab {
     /// `settings` are normally the lab's own, possibly with command-line
     /// overrides; `topo` must have been built from them.
     pub fn build(&self, topo: &Topology, settings: &Settings) -> Result<BuildSummary> {
+        topo.validate()?;
         let env = self.environment(&topo.roles())?;
         let kinds = self.kinds(topo)?;
-        let (workload_files, warnings) = self.render_workloads(topo, &kinds)?;
+        let (workload_files, mut warnings) = self.render_workloads(topo, &kinds)?;
+        warnings.extend(topo.warnings.iter().cloned());
         let peers = topo.peers();
         let mut rendered = Vec::with_capacity(topo.routers.len());
         for router in &topo.routers {

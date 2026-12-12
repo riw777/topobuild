@@ -110,13 +110,13 @@ fn wiring_examples() {
     // NIC to rail switch
     linked(
         &t,
-        ("le01031", 1, "3fff:1:1011:0103::0103"),
+        ("le01031", 1, "3fff:1:1011:0103::0103:1"),
         ("sp1011", 3, "3fff:1:1011:0103::1011"),
         "rail",
     );
     linked(
         &t,
-        ("le01031", 2, "3fff:1:2011:0103::0103"),
+        ("le01031", 2, "3fff:1:2011:0103::0103:1"),
         ("sp2011", 3, "3fff:1:2011:0103::2011"),
         "rail",
     );
@@ -194,8 +194,11 @@ fn counts_and_ports() {
         (size(4, 16, 4, 1, 8, None), 256 + 16 * 8),
         (size(1, 32, 8, 1, 0, None), 256 + 32 * 28),
         (size(1, 4, 1, 3, 0, None), 12),
+        // Group 11, server 11, plane 1: server_id ("1111") == spine device_id ("1111")
+        (size(11, 11, 1, 1, 1, None), 11 * 11 + 11),
     ] {
         let t = topology::topology(&z, Ipv6Prefix::DEFAULT);
+        t.validate().unwrap();
         assert_eq!(t.routers.len() as u32, z.routers());
         assert_eq!(t.links.len() as u32, links, "{z:?}");
         let mut addrs = BTreeSet::new();

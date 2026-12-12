@@ -52,10 +52,21 @@ fn run(container: &str, script: &str, input: Option<&str>, timeout: Duration) ->
         );
     }
     if done.code != Some(0) {
-        bail!(
-            "docker exec in {container} failed: {}",
-            String::from_utf8_lossy(&done.stderr).trim()
-        );
+        let stderr = String::from_utf8_lossy(&done.stderr);
+        let detail = stderr.trim();
+        let detail = if !detail.is_empty() {
+            detail.to_string()
+        } else {
+            let stdout = String::from_utf8_lossy(&done.stdout);
+            stdout
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("no output")
+                .to_string()
+        };
+        bail!("docker exec in {container} failed: {detail}");
     }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
@@ -111,12 +122,21 @@ fn collect(
         let mut b = Vec::new();
         stderr.read_to_end(&mut b).map(|_| b)
     });
-    if let Some(input) = input {
+    let stdin_writer = if let Some(input) = input {
         let mut stdin = child.stdin.take().context("docker exec has no stdin")?;
-        stdin
-            .write_all(input.as_bytes())
-            .with_context(|| format!("sending input to {container}"))?;
-    }
+        let bytes = input.as_bytes().to_vec();
+        Some(thread::spawn(move || -> std::io::Result<()> {
+            match stdin.write_all(&bytes) {
+                Ok(()) => Ok(()),
+                // Child exited (or was killed on timeout) before reading all of stdin;
+                // let wait() and stderr report the actual reason.
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                Err(e) => Err(e),
+            }
+        }))
+    } else {
+        None
+    };
     let deadline = Instant::now() + timeout;
     let (code, timed_out) = loop {
         if let Some(status) = child.try_wait().context("waiting for docker")? {
@@ -129,6 +149,12 @@ fn collect(
         }
         thread::sleep(Duration::from_millis(20));
     };
+    if let Some(writer) = stdin_writer {
+        writer
+            .join()
+            .unwrap_or(Ok(()))
+            .with_context(|| format!("sending input to {container}"))?;
+    }
     let stdout = out.join().unwrap_or_else(|_| Ok(Vec::new()))?;
     let stderr = err.join().unwrap_or_else(|_| Ok(Vec::new()))?;
     Ok(Exited {
@@ -213,4 +239,30 @@ pub fn parallel<T: Sync, R: Send>(
         .into_iter()
         .map(|r| r.unwrap())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_handles_early_exit_with_large_stdin() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo boom >&2; exit 3"]);
+        let big = "x".repeat(256 * 1024);
+        let done = collect(cmd, "test", Some(&big), Duration::from_secs(5)).unwrap();
+        assert!(!done.timed_out);
+        assert_eq!(done.code, Some(3));
+        assert_eq!(String::from_utf8_lossy(&done.stderr).trim(), "boom");
+    }
+
+    #[test]
+    fn collect_times_out_even_with_blocked_stdin() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 5"]);
+        let big = "x".repeat(256 * 1024);
+        let done = collect(cmd, "test", Some(&big), Duration::from_millis(100)).unwrap();
+        assert!(done.timed_out);
+        assert_eq!(done.code, None);
+    }
 }

@@ -70,6 +70,7 @@ fn refuses_bad_arguments() {
         (vec![".", "le9999", "-c", "x"], "no node of lab t matches"),
         (vec![".", "pod:1", "-c", "x"], "unknown term"),
         (vec!["nowhere", "all", "-c", "x"], "no such file"),
+        (vec![".", "all", "--name", "../bad", "-c", "x"], "--name"),
     ] {
         let (code, _, err) = labexec(dir, &args);
         assert_eq!(code, 2, "{args:?}");

@@ -315,12 +315,12 @@ fn ask(next: &str) -> Result<Answer> {
 
 /// Open a lab and render `sets` with `vars` overrides; write the configs to
 /// build/routing/. Returns the lab, the rendered configs and the set names.
-fn render_sets(
+fn render_sets<T: Tool>(
     lab: &Path,
     sets: &[String],
     vars: &[String],
 ) -> Result<(Lab, Vec<routing::Rendered>, String)> {
-    let (lab, sets, overrides) = open_sets(lab, sets, vars)?;
+    let (lab, sets, overrides) = open_sets::<T>(lab, sets, vars)?;
     let rendered = routing::render(&lab, &sets, &overrides)?;
     routing::write(&lab, &rendered)?;
     let names: Vec<&str> = sets.iter().map(|s| s.name.as_str()).collect();
@@ -329,12 +329,13 @@ fn render_sets(
 
 type Overrides = Vec<(String, serde_norway::Value)>;
 
-fn open_sets(
+fn open_sets<T: Tool>(
     lab: &Path,
     sets: &[String],
     vars: &[String],
 ) -> Result<(Lab, Vec<routing::RoutingSet>, Overrides)> {
     let lab = Lab::open(lab)?;
+    check_topology::<T>(&lab)?;
     let sets = sets
         .iter()
         .map(|s| routing::RoutingSet::open(&lab, s))
@@ -347,6 +348,19 @@ fn open_sets(
         .map(|v| routing::parse_override(v))
         .collect::<Result<Vec<_>>>()?;
     Ok((lab, sets, overrides))
+}
+
+fn check_topology<T: Tool>(lab: &Lab) -> Result<()> {
+    if lab.settings.topology != T::TOPOLOGY {
+        bail!(
+            "{} says topology: {}; {} is for {} labs",
+            lab.root.join(SETTINGS_FILE).display(),
+            lab.settings.topology,
+            T::NAME,
+            T::TOPOLOGY
+        );
+    }
+    Ok(())
 }
 
 /// Apply `sets` to the running lab in the steps `batches` gives. The full
@@ -497,9 +511,13 @@ impl<'a> Runner<'a> {
             );
             self.added += a;
             self.deleted += d;
-            for r in results {
+            for (r, (_, links)) in results.into_iter().zip(&step.routers) {
                 if r.failure.is_none() {
-                    self.applied.set(&r.router, entry);
+                    let recorded = entry.map(|e| applied::Entry {
+                        partial: !matches!(links, plan::Links::All),
+                        ..e.clone()
+                    });
+                    self.applied.set(&r.router, recorded.as_ref());
                 }
                 self.last.insert(r.router.clone(), r);
             }
@@ -616,7 +634,7 @@ fn recorded_sets<'e>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply_sets(
+fn apply_sets<T: Tool>(
     lab: &Path,
     sets: &[String],
     vars: &[String],
@@ -626,7 +644,7 @@ fn apply_sets(
     no_check: bool,
     order: &str,
 ) -> Result<()> {
-    let (lab, sets, overrides) = open_sets(lab, sets, vars)?;
+    let (lab, sets, overrides) = open_sets::<T>(lab, sets, vars)?;
     if control.step && !std::io::stdin().is_terminal() {
         bail!("--step asks before each step, so it needs a terminal");
     }
@@ -640,6 +658,7 @@ fn apply_sets(
     let entry = applied::Entry {
         sets: names.clone(),
         vars: vars.to_vec(),
+        partial: false,
     };
     let base_plan = plan::Plan::load(&lab.build_dir(), routers)?;
     let mut steps = plan::plan(&base_plan, step_args.batches(), &selection)?;
@@ -732,9 +751,10 @@ fn apply_sets(
             steps.retain(|s| !s.routers.is_empty());
             todo -= done.len();
         }
-        // Routers already running these sets only change (a knob or a
-        // template): one step for them, first, rather than taking routing
-        // off their links and putting it back. Unless steps were asked for.
+        // Routers already running these sets (on all links) only change (a
+        // knob or a template): one step for them, first, rather than taking
+        // routing off their links and putting it back. Unless steps were
+        // asked for.
         if step_args.batches.is_none() && steps.len() > 1 {
             let changing: std::collections::BTreeSet<usize> = picked
                 .iter()
@@ -743,7 +763,7 @@ fn apply_sets(
                 .filter(|&i| {
                     record
                         .get(router_name(routers, i))
-                        .is_some_and(|e| e.sets == entry.sets)
+                        .is_some_and(|e| e.sets == entry.sets && !e.partial)
                 })
                 .collect();
             if !changing.is_empty() {
@@ -831,7 +851,7 @@ fn apply_sets(
     // Only when the whole lab has its routing and has settled.
     if !no_check && selection.is_everything() && settled {
         print_reachability(routers, Family::V6);
-        if advertises_ipv4_loopbacks(&full) {
+        if advertises_ipv4_loopbacks(routers, &full) {
             print_reachability(routers, Family::V4);
         }
     }
@@ -839,8 +859,14 @@ fn apply_sets(
 }
 
 /// `routing clear`: back to the base configs, in the teardown order.
-fn clear_routing(lab: &Path, step_args: &StepArgs, control: &ApplyArgs, order: &str) -> Result<()> {
+fn clear_routing<T: Tool>(
+    lab: &Path,
+    step_args: &StepArgs,
+    control: &ApplyArgs,
+    order: &str,
+) -> Result<()> {
     let lab = Lab::open(lab)?;
+    check_topology::<T>(&lab)?;
     if control.step && !std::io::stdin().is_terminal() {
         bail!("--step asks before each step, so it needs a terminal");
     }
@@ -914,35 +940,49 @@ fn clear_routing(lab: &Path, step_args: &StepArgs, control: &ApplyArgs, order: &
     runner.finish(start, stopped)
 }
 
-/// Check that every leaf has a route to every other router's loopback,
-/// and say what is missing.
-/// The rendered configs advertise IPv4 loopbacks: some router has a
-/// `network` line for its own IPv4 loopback (BGP over IPv6 sessions, RFC
-/// 8950).
-fn advertises_ipv4_loopbacks(full: &[routing::Rendered]) -> bool {
-    full.iter().any(|r| {
-        r.text
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("bgp router-id "))
-            .is_some_and(|id| r.text.contains(&format!("network {id}/32")))
+/// The rendered configs advertise IPv4 loopbacks: BGP `network <lo>/32` or
+/// `redistribute connected` under `address-family ipv4`, or an IPv4 IGP
+/// (`router ospf` / `ip router isis`).
+fn advertises_ipv4_loopbacks(routers: &[serde_json::Value], full: &[routing::Rendered]) -> bool {
+    routers.iter().zip(full).any(|(meta, r)| {
+        let lo = meta["loopback_v4"].as_str();
+        let mut in_v4_af = false;
+        for line in r.text.lines() {
+            let t = line.trim();
+            if t.starts_with("address-family ipv4") {
+                in_v4_af = true;
+            } else if t.starts_with("exit-address-family") || t.starts_with("address-family ") {
+                in_v4_af = false;
+            } else if t.starts_with("router ospf")
+                || t.starts_with("ip router isis")
+                || (in_v4_af && t.starts_with("redistribute connected"))
+                || lo.is_some_and(|ip| t == format!("network {ip}/32"))
+            {
+                return true;
+            }
+        }
+        false
     })
 }
 
 fn print_reachability(routers: &[serde_json::Value], family: Family) {
     let start = std::time::Instant::now();
-    let (leaves, short) = crate::reach::check(routers, family);
+    let (checked, short) = crate::reach::check(routers, family);
     let fam = family.name();
     let took = start.elapsed().as_secs_f64();
+    if checked == 0 {
+        return;
+    }
     if short.is_empty() {
         println!(
-            "every leaf ({leaves}) has a route to every other router's {fam} loopback ({}) \
+            "every checked router ({checked}) has a route to every other router's {fam} loopback ({}) \
              ({took:.1} s to check)",
-            routers.len() - 1
+            routers.len().saturating_sub(1)
         );
         return;
     }
     eprintln!(
-        "warning: {} of {leaves} leaves are missing routes to other routers' {fam} \
+        "warning: {} of {checked} checked routers are missing routes to other routers' {fam} \
          loopbacks ({took:.1} s to check):",
         short.len()
     );
@@ -961,7 +1001,7 @@ fn print_reachability(routers: &[serde_json::Value], family: Family) {
         }
     }
     if short.len() > 10 {
-        eprintln!("  ... and {} more leaves", short.len() - 10);
+        eprintln!("  ... and {} more routers", short.len() - 10);
     }
 }
 
@@ -1020,8 +1060,9 @@ fn print_apply_report(
 }
 
 /// Open a lab that has been built; return it with its topology file path.
-fn open_built(path: &Path) -> Result<(Lab, PathBuf)> {
+fn open_built<T: Tool>(path: &Path) -> Result<(Lab, PathBuf)> {
     let lab = Lab::open(path)?;
+    check_topology::<T>(&lab)?;
     let file = lab.build_dir().join(clab::TOPOLOGY_FILE);
     if !file.is_file() {
         bail!(
@@ -1132,15 +1173,7 @@ pub fn main<T: Tool>() -> Result<()> {
             let mut settings = lab.settings.clone();
 
             settings.image = image.unwrap_or(settings.image);
-            if settings.topology != T::TOPOLOGY {
-                bail!(
-                    "{} says topology: {}; {} builds {} labs",
-                    lab.root.join(SETTINGS_FILE).display(),
-                    settings.topology,
-                    T::NAME,
-                    T::TOPOLOGY
-                );
-            }
+            check_topology::<T>(&lab)?;
             let topo = T::topology(&lab, &settings, &args)?;
             let summary = lab.build(&topo, &settings)?;
             let by_role: Vec<String> = topo
@@ -1218,22 +1251,30 @@ pub fn main<T: Tool>() -> Result<()> {
             no_check,
             clab_args,
         } => {
-            let (lab, file) = open_built(&lab)?;
+            let (lab, file) = open_built::<T>(&lab)?;
             let yaml = std::fs::read_to_string(&file)?;
             let links = check::topology_links(&yaml).len();
-            let workload_dir = lab.build_dir().join(workloads::WORKLOADS_DIR);
-            let routers = std::fs::read_dir(lab.build_dir().join("configs"))?.count()
-                + std::fs::read_dir(&workload_dir).map_or(0, |d| d.count());
+            let inventory: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+                lab.build_dir().join(crate::inventory::INVENTORY_FILE),
+            )?)?;
+            let router_names: Vec<&str> = inventory["routers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r["name"].as_str())
+                .collect();
+            let workloads_arr = inventory["workloads"].as_array();
+            let containers = router_names.len() + workloads_arr.map_or(0, std::vec::Vec::len);
             // Judge by what was built (flags may have overridden lab.yaml).
             let built = Settings {
                 management: !yaml.contains("network-mode: none"),
                 ..lab.settings.clone()
             };
-            if let Some(warning) = clab::management_warning(&built, routers) {
+            if let Some(warning) = clab::management_warning(&built, containers) {
                 eprintln!("{warning}\n");
             }
             for change in
-                host::ensure_neighbor_limits(host::neighbor_entries_needed(links, routers))?
+                host::ensure_neighbor_limits(host::neighbor_entries_needed(links, containers))?
             {
                 println!("raised {change} (until reboot)");
             }
@@ -1245,15 +1286,8 @@ pub fn main<T: Tool>() -> Result<()> {
                     println!("previous logs moved to {}", previous.display());
                 }
             }
-            let routers: Vec<String> = std::fs::read_dir(lab.build_dir().join("configs"))?
-                .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .collect();
-            logs::prepare(&lab.root, routers.iter().map(String::as_str))?;
-            let inventory: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
-                lab.build_dir().join(crate::inventory::INVENTORY_FILE),
-            )?)?;
-            let with_logs: Vec<&str> = inventory["workloads"]
-                .as_array()
+            logs::prepare(&lab.root, router_names)?;
+            let with_logs: Vec<&str> = workloads_arr
                 .into_iter()
                 .flatten()
                 .filter(|w| w.get("logs").is_some())
@@ -1290,7 +1324,7 @@ pub fn main<T: Tool>() -> Result<()> {
         }
 
         Command::Check { lab } => {
-            let (lab, _) = open_built(&lab)?;
+            let (lab, _) = open_built::<T>(&lab)?;
             let report = check::check(&lab.build_dir())?;
             print_report(&report);
             if !report.ok() {
@@ -1299,7 +1333,7 @@ pub fn main<T: Tool>() -> Result<()> {
         }
 
         Command::Destroy { lab, clab_args } => {
-            let (lab, file) = open_built(&lab)?;
+            let (lab, file) = open_built::<T>(&lab)?;
             containerlab("destroy", &file, &clab_args)?;
             applied::reset(&lab)?;
         }
@@ -1312,6 +1346,7 @@ pub fn main<T: Tool>() -> Result<()> {
 
         Command::Routing(RoutingCommand::List { lab }) => {
             let lab = Lab::open(&lab)?;
+            check_topology::<T>(&lab)?;
             let names = routing::list(&lab)?;
             if names.is_empty() {
                 println!(
@@ -1328,7 +1363,7 @@ pub fn main<T: Tool>() -> Result<()> {
         }
 
         Command::Routing(RoutingCommand::Render { lab, sets, vars }) => {
-            let (lab, rendered, names) = render_sets(&lab, &sets, &vars)?;
+            let (lab, rendered, names) = render_sets::<T>(&lab, &sets, &vars)?;
             println!(
                 "wrote {} router configs ({names}) to {}",
                 rendered.len(),
@@ -1344,7 +1379,7 @@ pub fn main<T: Tool>() -> Result<()> {
             control,
             in_place,
             no_check,
-        }) => apply_sets(
+        }) => apply_sets::<T>(
             &lab,
             &sets,
             &vars,
@@ -1359,10 +1394,11 @@ pub fn main<T: Tool>() -> Result<()> {
             lab,
             steps,
             control,
-        }) => clear_routing(&lab, &steps, &control, T::HELP.clear)?,
+        }) => clear_routing::<T>(&lab, &steps, &control, T::HELP.clear)?,
 
         Command::Routing(RoutingCommand::Plan { lab, steps }) => {
             let lab = Lab::open(&lab)?;
+            check_topology::<T>(&lab)?;
             let inventory = routing::load_inventory(&lab)?;
             let routers = inventory["routers"].as_array().cloned().unwrap_or_default();
             let base_plan = plan::Plan::load(&lab.build_dir(), &routers)?;

@@ -311,7 +311,8 @@ impl Topology {
 
     /// Add placed workloads (see crate::placement::place). Each link is
     /// [block of 3]:[leaf dev]:[leaf port]::/64, the leaf using its device
-    /// id as the host part and the workload its number (definitions.txt).
+    /// id (`::[leaf dev]`) and the workload `::1:[number]` so the two ends
+    /// can never collide (e.g. `0101` vs `101`).
     pub fn with_workloads(mut self, placed: Vec<crate::placement::Workload>) -> Self {
         let block = self.prefix.block(0x3);
         self.workloads = placed
@@ -328,7 +329,7 @@ impl Topology {
                         let subnet = format!("{block}:{}:{}::", a.leaf.device_id(), a.leaf_port);
                         Interface {
                             port: k as u32 + 1,
-                            ipv6: format!("{subnet}{}", w.id.number),
+                            ipv6: format!("{subnet}1:{}", w.id.number),
                             prefix_len: 64,
                             peer: a.leaf,
                             peer_port: a.leaf_port,
@@ -549,7 +550,7 @@ mod tests {
             (i.name(), i.peer, i.peer_port),
             ("eth01".into(), NodeId::leaf(1, 1), 17)
         );
-        assert_eq!(i.ipv6, "3fff:3:0101:17::100");
+        assert_eq!(i.ipv6, "3fff:3:0101:17::1:100");
         assert_eq!(i.peer_ipv6, "3fff:3:0101:17::0101");
         // The pair: one link to each leaf, on port 18 of both.
         let d = &t.workloads[1];
@@ -561,10 +562,12 @@ mod tests {
         assert_eq!(
             ends,
             [
-                ("le0101:18".into(), "3fff:3:0101:18::101".into()),
-                ("le0102:18".into(), "3fff:3:0102:18::101".into()),
+                ("le0101:18".into(), "3fff:3:0101:18::1:101".into()),
+                ("le0102:18".into(), "3fff:3:0102:18::1:101".into()),
             ]
         );
+        // Core validation catches any IPv6 collision (e.g. wk01101 vs le0101).
+        crate::butterfly::fabric(&t).validate().unwrap();
         assert_eq!(d.interfaces[1].port, 2);
         // The leaf's view.
         let ports = t.workload_ports(NodeId::leaf(1, 1));
@@ -580,7 +583,7 @@ mod tests {
             ]
         );
         assert_eq!(ports[0].0.ipv6, "3fff:3:0101:17::0101");
-        assert_eq!(ports[0].0.peer_ipv6, "3fff:3:0101:17::100");
+        assert_eq!(ports[0].0.peer_ipv6, "3fff:3:0101:17::1:100");
         assert_eq!(ports[1].0.peer_port, 1);
         assert!(t.workload_ports(NodeId::spine(1, 33)).is_empty());
         for w in &t.workloads {
@@ -593,7 +596,7 @@ mod tests {
         let p: Ipv6Prefix = "3fff:100::/24".parse().unwrap();
         let t = Topology::with_prefix(sizing, p)
             .with_workloads(crate::placement::place(&rules, &sizing).unwrap());
-        assert_eq!(t.workloads[0].interfaces[0].ipv6, "3fff:103:0101:17::100");
+        assert_eq!(t.workloads[0].interfaces[0].ipv6, "3fff:103:0101:17::1:100");
     }
 
     #[test]
@@ -623,7 +626,7 @@ mod tests {
             assert_eq!(t.nodes.len() as u32, sz.total_routers(), "pods={p}");
             assert_eq!(t.links.len() as u32, 2 * p * 16 * 16, "pods={p}");
 
-            let mut addrs = HashSet::new();
+            let mut addrs: HashSet<Ipv6Addr> = HashSet::new();
             let mut subnets = HashSet::new();
             for link in &t.links {
                 assert!(
@@ -632,14 +635,15 @@ mod tests {
                     link.subnet
                 );
                 for e in [&link.a, &link.b] {
-                    assert!(addrs.insert(e.ipv6.clone()), "dup address {}", e.ipv6);
                     assert!(e.ipv6.starts_with(&link.subnet));
-                    e.ipv6.parse::<Ipv6Addr>().unwrap();
+                    let parsed: Ipv6Addr = e.ipv6.parse().unwrap();
+                    assert!(addrs.insert(parsed), "dup address {}", e.ipv6);
                 }
             }
 
             for n in &t.nodes {
-                assert!(addrs.insert(n.id.loopback_v6(&t.prefix)), "dup loopback");
+                let lo: Ipv6Addr = n.id.loopback_v6(&t.prefix).parse().unwrap();
+                assert!(addrs.insert(lo), "dup loopback");
                 let ports: Vec<u32> = n.interfaces.iter().map(|i| i.port).collect();
                 let expect: Vec<u32> = match n.id.role {
                     Role::Leaf => (1..=16).collect(),

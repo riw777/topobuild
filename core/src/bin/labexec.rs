@@ -53,17 +53,17 @@ struct Cli {
     #[arg(short, long)]
     print: bool,
     /// Don't write the output folder (with --print: a quick look).
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["out", "name"])]
     no_save: bool,
     /// Output folder. Default: labexec/<lab>/<UTC time>[-NAME].
-    #[arg(short, long, value_name = "DIR")]
+    #[arg(short, long, value_name = "DIR", conflicts_with = "name")]
     out: Option<PathBuf>,
     /// Added to the default output folder's name, e.g. before or after.
     #[arg(short, long)]
     name: Option<String>,
     /// Containers worked on at the same time.
-    #[arg(short = 'j', long, default_value_t = 32)]
-    parallel: usize,
+    #[arg(short = 'j', long, default_value = "32")]
+    parallel: std::num::NonZeroUsize,
     /// Seconds to wait for each container before giving up on it.
     #[arg(short, long, default_value_t = 60)]
     timeout: u64,
@@ -82,6 +82,11 @@ fn main() -> ExitCode {
 
 /// Ok(false): ran, but some node failed.
 fn run(cli: Cli) -> Result<bool> {
+    if let Some(name) = &cli.name {
+        topocore::lab::check_name(name).map_err(|_| {
+            anyhow::anyhow!("--name {name:?}: use letters, digits, '-' and '_' only")
+        })?;
+    }
     let lab = labexec::load(&labexec::find(&cli.lab)?)?;
     let picked = Selection::parse(&cli.nodes)?.select(&lab)?;
 
@@ -130,7 +135,7 @@ fn run(cli: Cli) -> Result<bool> {
     let outcomes = labexec::run(
         &picked,
         &args,
-        cli.parallel,
+        cli.parallel.get(),
         Duration::from_secs(cli.timeout),
     );
     let elapsed = start.elapsed().as_secs_f64();
@@ -145,6 +150,9 @@ fn run(cli: Cli) -> Result<bool> {
             }
             if !o.stderr.is_empty() {
                 out.write_all(&o.stderr)?;
+                if !o.stderr.ends_with(b"\n") {
+                    writeln!(out)?;
+                }
             }
         }
     }

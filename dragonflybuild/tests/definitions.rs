@@ -141,6 +141,7 @@ fn every_size() {
 fn check(z: &Size) {
     let t = topology::topology(z, Ipv6Prefix::DEFAULT);
     let what = format!("{z:?}");
+    t.validate().unwrap_or_else(|e| panic!("{what}: {e:#}"));
     assert_eq!(t.routers.len() as u32, z.total_routers(), "{what}");
     assert_eq!(
         t.links.len() as u32,

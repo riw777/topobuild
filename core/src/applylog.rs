@@ -3,8 +3,8 @@
 //! run's steps are there too). Outside build/, so builds don't clear it:
 //! it collects comparison data across runs and routing sets.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -115,11 +115,20 @@ pub fn line(run: &Run, step: &Step) -> String {
 
 /// A CSV field, quoted if it needs to be.
 fn field(s: &str) -> String {
-    if s.contains([',', '"', '\n']) {
+    if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
     }
+}
+
+/// First line of `file` (without trailing `\r` / `\n`), if it exists and is
+/// readable.
+fn first_line(file: &std::path::Path) -> Option<String> {
+    let f = File::open(file).ok()?;
+    let mut line = String::new();
+    let n = BufReader::new(f).read_line(&mut line).ok()?;
+    (n > 0).then(|| line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 /// Append `step` to the lab's log, with the header if the file is new. A
@@ -130,9 +139,7 @@ pub fn append(lab: &Lab, run: &Run, step: &Step) -> Result<()> {
         .with_context(|| format!("creating {}", file.parent().unwrap().display()))?;
     let header = COLUMNS.join(",");
     // A file from an older version with other columns: keep it aside.
-    if let Ok(text) = fs::read_to_string(&file)
-        && text.lines().next() != Some(header.as_str())
-    {
+    if file.exists() && first_line(&file).as_deref() != Some(header.as_str()) {
         let old = file.with_extension(format!("{}.csv", run.started.replace(':', "")));
         fs::rename(&file, &old).with_context(|| format!("moving {}", file.display()))?;
         eprintln!(

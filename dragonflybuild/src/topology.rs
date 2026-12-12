@@ -253,5 +253,6 @@ pub fn topology(size: &Size, prefix: Ipv6Prefix) -> Topology {
             .collect(),
         workloads: Vec::new(),
         plan: plan(size),
+        warnings: size.warning().into_iter().collect(),
     }
 }

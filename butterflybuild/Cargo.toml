@@ -9,10 +9,10 @@ rust-version.workspace = true
 topocore.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-minijinja.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_norway.workspace = true
 
 [dev-dependencies]
+minijinja.workspace = true
 tempfile.workspace = true

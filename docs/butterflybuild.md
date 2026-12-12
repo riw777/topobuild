@@ -201,7 +201,7 @@ Addresses ([definitions.txt](../butterflybuild/definitions.txt) has the full rul
 | What | Example (wk01100 on le0101 port 17) |
 |------|------|
 | link, leaf end | `3fff:3:0101:17::0101/64` |
-| link, workload end | `3fff:3:0101:17::100/64` |
+| link, workload end | `3fff:3:0101:17::1:100/64` |
 | IPv4 loopback | `10.12.1.0/32` (number - 100; at most 256 per pod) |
 | IPv6 loopback | `3fff:12:12:01:100::100/128` |
 

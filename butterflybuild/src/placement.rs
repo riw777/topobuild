@@ -44,6 +44,7 @@ pub fn place_workloads(lab: &Lab, sizing: &Sizing) -> Result<Vec<Workload>> {
         .map(|r| r.kind.as_str())
         .filter(|k| !lab.kinds_dir().join(k).join(KIND_FILE).is_file())
         .collect();
+    missing.sort();
     missing.dedup();
     if !missing.is_empty() {
         bail!(
