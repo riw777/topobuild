@@ -275,7 +275,9 @@ A set's templates write **only the routing part** of a router's config:
 lines. A router's full config is its base config followed by each set's
 part, in the order the sets are given, so sets stack: an IS-IS underlay
 set, then an eBGP overlay set. Repeating `interface eth01` in a routing
-part is fine; FRR merges the sections.
+part is fine; FRR merges the sections. Sets can also be stacked in
+stages, with `routing apply --stack` putting new sets on top of what the
+routers already run (see [usage.md](usage.md#applying-sets-in-stages)).
 
 ### set.yaml
 

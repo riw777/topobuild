@@ -115,6 +115,27 @@ IPv4 routes with IPv6 next hops (RFC 8950, `capability extended-nexthop`).
 set advertises them, the check at the end of `routing apply` covers IPv4
 loopbacks too.
 
+### Stepping through the eBGP sets
+
+The four `ebgp-*` sets are the same topology running four different eBGP
+configurations, from "no hunt reduction" to "full hunt reduction." Because
+build and routing are separate (see [usage.md](usage.md#workflow)), you can
+build one lab once and step through all four, watching what each stage does
+to convergence:
+
+    butterflybuild build mylab --pods 4 && butterflybuild deploy mylab
+    butterflybuild routing apply mylab ebgp-0-unique-as     # every router its own AS
+    butterflybuild routing apply mylab ebgp-1-pod-spine-as  # + pod spines share an AS
+    butterflybuild routing apply mylab ebgp-2-plane-as      # + plane routers share an AS
+    butterflybuild routing apply mylab ebgp-3-leaf-filter   # + leaves advertise only their own
+
+Applying a different set switches to it: it clears the previous routing
+(pod by pod, planes last) and applies the new one, so each step shows that
+set coming up on a clean fabric. Use `routing render mylab <set>` to diff a
+set's configs without touching the lab, and `--var bmp=true` to watch BGP
+state change as you go. `ebgp-0` is the slowest and most storm-prone
+(above), so keep it to small labs.
+
 ## Unnumbered links
 
 The programs don't depend on link addresses: `build` hands them to the

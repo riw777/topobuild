@@ -33,6 +33,15 @@ switches to it (clearing the old one first), and `butterflybuild routing clear`
 takes routing off again. See [lab-format.md](lab-format.md#routing) for what goes
 in a set.
 
+Build and routing are separate phases, not one step: `build` and `deploy`
+make only the topology and each router's base config, once; a routing set
+is rendered and applied afterwards, on the running lab. You can apply,
+switch and clear routing sets as many times as you like without rebuilding
+or redeploying, so one lab is a good way to compare how different routing
+comes up: build it once, then apply a set at a time and watch each one
+(the [butterflybuild.md](butterflybuild.md#stepping-through-the-ebgp-sets)
+guide shows the starter's eBGP sets stepped through on one lab).
+
 To change a deployed lab's base configuration, destroy it, edit, build and
 deploy again.
 
@@ -135,12 +144,14 @@ too.
 Lists the lab's routing sets (folders in `routing/`) with their
 descriptions. See [lab-format.md](lab-format.md#routing).
 
-### `butterflybuild routing render <lab> <set>... [--var KNOB=VALUE ...]`
+### `butterflybuild routing render <lab> <set>... [--var KNOB=VALUE ...] [--stack]`
 
 Writes each router's full config (its base config, then each set's
 routing part, in the order given) to `build/routing/<router>.conf`. It
 doesn't touch the routers: use it to read or diff what applying the sets
-would do. The lab must have been built; it needn't be deployed.
+would do. With `--stack`, the sets go on top of the stack the routers
+run (see [Applying sets in stages](#applying-sets-in-stages)). The lab
+must have been built; it needn't be deployed.
 
     butterflybuild routing render mylab isis
     butterflybuild routing render mylab isis --var advertise_passive_only=false
@@ -177,6 +188,7 @@ changes only what differs, 32 routers at a time. The lab must be deployed.
 | `--settle-timeout SECONDS` | stop if a step hasn't settled by then (default 600) |
 | `--no-wait` | don't wait between steps (and skip the final check) |
 | `--in-place` | switch from other sets without clearing them first (see [Switching to another set](#switching-to-another-set)) |
+| `--stack` | put the sets on top of what the routers already run, without clearing (see [Applying sets in stages](#applying-sets-in-stages)) |
 | `--no-check` | skip the final check that every leaf reaches every loopback |
 
 `butterflybuild routing plan <lab>` lists the steps (it takes `--batches`,
@@ -208,8 +220,12 @@ Routers that already run the same sets (by `build/applied.json`) and
 only need a change, because a knob or a template changed, get it in one
 step of their own, first, with all their links: stepping them would take
 routing off their links and put it back, resetting sessions for nothing.
+So do routers that already run part of the sets being applied
+(`--stack`), or that have the new sets on top of what is being applied:
+their links are left in place and only the diff is reloaded.
 
     80 routers already run ebgp-3-leaf-filter: changing them in one step (--batches plan steps them)
+    80 routers run a part of isis: changing them in one step (--batches plan steps them)
 
 Any others (routers with no routing yet, or cleared) still come up in
 steps after that. `--batches plan` given explicitly steps every router,
@@ -237,6 +253,27 @@ have is removed as each router is reached). It suits small changes, such
 as `ebgp-2-plane-as` to `ebgp-3-leaf-filter`, which only adds a filter on
 the leaves. Changing only `--var` knobs of the same sets is always done in
 place.
+
+#### Applying sets in stages
+
+`--stack` puts the given sets on top of what each router already runs
+(from `build/applied.json`) instead of replacing it: the recorded sets
+come first, the new ones after, and `frr-reload.py` adds only the
+difference. Nothing is taken off the links, so sessions stay up and the
+step settles as fast as a knob change. It is the in-place switch the
+other way round: where `--in-place` swaps a set, `--stack` grows the
+stack.
+
+    butterflybuild routing apply mylab isis
+    butterflybuild routing apply mylab ebgp-overlay-spines --stack
+    butterflybuild routing render mylab isis --stack    # same stack, on paper
+
+The `--var` knobs recorded with the first apply are kept (a `--var` for
+the same knob overrides the recorded value), and `build/applied.json`
+then records the whole stack. The lab's routers need to run one uniform
+stack: a lab applied partly with `--only` has two, so name the part
+(`--only`). A set the router already runs is a no-op on it. To shrink
+the stack, `routing clear` and reapply what should remain.
 
 #### Waiting for each step to settle
 

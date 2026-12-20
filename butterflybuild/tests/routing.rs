@@ -209,6 +209,49 @@ fn stacking_and_extra_variables() {
     assert!(e.contains("twice"), "{e}");
 }
 
+/// Applying in stages (`routing apply --stack`): t-probe goes on top of the
+/// t-base the routers already run, with nothing cleared. The final configs
+/// are what both sets applied at once give, and the part that was already
+/// applied stays as it was.
+#[test]
+fn staged_apply_keeps_the_applied_sets() {
+    use topocore::applied;
+    let (_tmp, _root, lab) = built_lab(2);
+    // 1. Apply t-base: what routing apply records for each router.
+    let first = render(&lab, &["t-base"], &[]).unwrap();
+    let mut record = applied::Applied::load(&lab).unwrap();
+    let entry = applied::Entry {
+        sets: vec!["t-base".into()],
+        vars: Vec::new(),
+        partial: false,
+    };
+    for r in &first {
+        record.set(&r.router, Some(&entry));
+    }
+    record.save().unwrap();
+    assert_eq!(
+        applied::Applied::load(&lab).unwrap().get("le0101"),
+        Some(&entry)
+    );
+    // 2. `--stack t-probe`: the recorded stack plus the new set, recorded
+    //    knobs with the new ones on top.
+    let stack = applied::stacked_sets(Some(&entry), &["t-probe".into()]);
+    assert_eq!(stack, ["t-base", "t-probe"]);
+    let merged_vars = applied::merged_vars(&entry.vars, &[]);
+    assert_eq!(merged_vars, Vec::<String>::new());
+    let sets: Vec<RoutingSet> = stack.iter().map(|s| RoutingSet::open(&lab, s).unwrap()).collect();
+    let staged = routing::render(&lab, &sets, &[]).unwrap();
+    let le = config(&staged, "le0101");
+    // Same configs as applying both at once.
+    let one_shot = render(&lab, &["t-base", "t-probe"], &[]).unwrap();
+    assert_eq!(le, config(&one_shot, "le0101"));
+    // The already-applied config is kept as it was, with the t-probe part
+    // after it (and the sets in the order they were applied).
+    let le_first = config(&first, "le0101");
+    assert!(le.starts_with(le_first), "{le}");
+    assert!(le.find("! routing set: t-base").unwrap() < le.find("! routing set: t-probe").unwrap());
+}
+
 #[test]
 fn errors_are_explained() {
     let (_tmp, root, lab) = unbuilt_lab();

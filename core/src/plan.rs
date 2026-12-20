@@ -446,9 +446,9 @@ pub fn teardown(
 }
 
 /// Take the routers in `changed` out of `steps` and give them one step of
-/// their own, first, with the links they would have at the end. For
-/// routers already running the sets being applied (a knob or template
-/// changed): stepping them would take routing off their links and put it
+/// their own, first, with the links they would have at the end. For routers
+/// whose current sets the new ones keep (a knob changed, or `--stack` adds
+/// to them): stepping them would take routing off their links and put it
 /// back. Steps left empty are dropped.
 pub fn changes_first(steps: Vec<Step>, changed: &BTreeSet<usize>) -> Vec<Step> {
     if changed.is_empty() {

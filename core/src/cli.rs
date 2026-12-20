@@ -167,6 +167,11 @@ enum RoutingCommand {
         /// Override a knob from the sets' set.yaml for this run (repeatable)
         #[arg(long = "var", value_name = "KNOB=VALUE")]
         vars: Vec<String>,
+
+        /// Add the sets on top of the stack the lab's routers run
+        /// (build/applied.json), instead of rendering only these sets
+        #[arg(long)]
+        stack: bool,
     },
 
     /// Apply routing sets to the running lab's routers
@@ -199,6 +204,13 @@ enum RoutingCommand {
         /// first can set off a fabric-wide storm)
         #[arg(long)]
         in_place: bool,
+
+        /// Apply the sets in stages: on top of the stack the routers run
+        /// (build/applied.json), instead of switching to them. Their
+        /// current sets stay, the new ones are added after them, and
+        /// nothing is cleared; the picked routers' sets must all agree
+        #[arg(long)]
+        stack: bool,
 
         /// Skip the check at the end that every leaf has a route to every
         /// other router's loopback
@@ -314,13 +326,23 @@ fn ask(next: &str) -> Result<Answer> {
 }
 
 /// Open a lab and render `sets` with `vars` overrides; write the configs to
-/// build/routing/. Returns the lab, the rendered configs and the set names.
+/// build/routing/. With `stack`, the sets are added on top of the stack the
+/// lab's routers run (build/applied.json). Returns the lab, the rendered
+/// configs and the set names.
 fn render_sets<T: Tool>(
     lab: &Path,
     sets: &[String],
     vars: &[String],
+    stack: bool,
 ) -> Result<(Lab, Vec<routing::Rendered>, String)> {
-    let (lab, sets, overrides) = open_sets::<T>(lab, sets, vars)?;
+    let lab = Lab::open(lab)?;
+    check_topology::<T>(&lab)?;
+    let inventory = routing::load_inventory(&lab)?;
+    let routers = inventory["routers"].as_array().cloned().unwrap_or_default();
+    let names: Vec<&str> = routers.iter().filter_map(|r| r["name"].as_str()).collect();
+    let record = applied::Applied::load(&lab)?;
+    let (sets, overrides, _var_strings) =
+        resolve_stack(&lab, &record, sets, vars, stack, &names)?;
     let rendered = routing::render(&lab, &sets, &overrides)?;
     routing::write(&lab, &rendered)?;
     let names: Vec<&str> = sets.iter().map(|s| s.name.as_str()).collect();
@@ -329,25 +351,68 @@ fn render_sets<T: Tool>(
 
 type Overrides = Vec<(String, serde_norway::Value)>;
 
-fn open_sets<T: Tool>(
-    lab: &Path,
+/// The sets and knob overrides to render: `sets` and `vars` as given, or,
+/// with `stack`, the stack the routers in `names` run (build/applied.json)
+/// plus the new ones: their sets in their order, then the new sets not
+/// already there, and their recorded knobs with the new ones on top (the
+/// same knob: the new value wins). Also returns the knob strings as they
+/// were rendered, for build/applied.json.
+fn resolve_stack(
+    lab: &Lab,
+    record: &applied::Applied,
     sets: &[String],
     vars: &[String],
-) -> Result<(Lab, Vec<routing::RoutingSet>, Overrides)> {
-    let lab = Lab::open(lab)?;
-    check_topology::<T>(&lab)?;
-    let sets = sets
+    stack: bool,
+    names: &[&str],
+) -> Result<(Vec<routing::RoutingSet>, Overrides, Vec<String>)> {
+    for (i, s) in sets.iter().enumerate() {
+        if sets[..i].iter().any(|t| t == s) {
+            bail!("routing set {s} is given twice");
+        }
+    }
+    let (set_names, recorded) = if stack {
+        let recorded = record.uniform_stack(names)?;
+        (applied::stacked_sets(recorded.as_ref(), sets), recorded)
+    } else {
+        (sets.to_vec(), None)
+    };
+    let sets = set_names
         .iter()
-        .map(|s| routing::RoutingSet::open(&lab, s))
+        .map(|n| {
+            routing::RoutingSet::open(lab, n).with_context(|| {
+                if recorded.as_ref().is_some_and(|e| e.sets.contains(n)) {
+                    format!(
+                        "the routers run set {n:?} (build/applied.json), which is no longer \
+                         in routing/; restore it, or apply without --stack (clears it first)"
+                    )
+                } else {
+                    format!("routing set {n:?}")
+                }
+            })
+        })
         .collect::<Result<Vec<_>>>()?;
     for w in routing::stacking_warnings(&sets) {
         eprintln!("warning: {w}");
     }
-    let overrides = vars
+    // A recorded knob no set has anymore (a set.yaml changed since): leave
+    // it out; a knob no set has among the new ones still fails.
+    let known: std::collections::BTreeSet<&str> = sets
+        .iter()
+        .flat_map(|s| s.file.vars.keys())
+        .map(String::as_str)
+        .collect();
+    let recorded_vars: Vec<String> = recorded
+        .map(|e| e.vars)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|v| v.split_once('=').is_some_and(|(k, _)| known.contains(k.trim())))
+        .collect();
+    let var_strings = applied::merged_vars(&recorded_vars, vars);
+    let overrides = var_strings
         .iter()
         .map(|v| routing::parse_override(v))
         .collect::<Result<Vec<_>>>()?;
-    Ok((lab, sets, overrides))
+    Ok((sets, overrides, var_strings))
 }
 
 fn check_topology<T: Tool>(lab: &Lab) -> Result<()> {
@@ -643,25 +708,43 @@ fn apply_sets<T: Tool>(
     in_place: bool,
     no_check: bool,
     order: &str,
+    stack: bool,
 ) -> Result<()> {
-    let (lab, sets, overrides) = open_sets::<T>(lab, sets, vars)?;
     if control.step && !std::io::stdin().is_terminal() {
         bail!("--step asks before each step, so it needs a terminal");
     }
+    let lab = Lab::open(lab)?;
+    check_topology::<T>(&lab)?;
     let selection = step_args.selection();
+    let inventory = routing::load_inventory(&lab)?;
+    let routers = inventory["routers"].as_array().cloned().unwrap_or_default();
+    let base_plan = plan::Plan::load(&lab.build_dir(), &routers)?;
+    let mut steps = plan::plan(&base_plan, step_args.batches(), &selection)?;
+    // The routers the steps touch.
+    let picked: Vec<usize> = steps
+        .iter()
+        .flat_map(|s| s.routers.iter().map(|(i, _)| *i))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut record = applied::Applied::load(&lab)?;
+    // The sets to render: the ones given, or, with --stack, the stack the
+    // routers run (build/applied.json) plus the new ones: nothing is
+    // cleared, and frr-reload.py adds only what differs.
+    let in_place = in_place || stack;
+    let picked_names: Vec<&str> = picked.iter().map(|&i| router_name(&routers, i)).collect();
+    let (sets, overrides, var_strings) =
+        resolve_stack(&lab, &record, sets, vars, stack, &picked_names)?;
     let renderer = routing::Renderer::new(&lab, &sets, &overrides)?;
     let full = renderer.render_all()?;
     routing::write(&lab, &full)?;
     apply::check_running(&lab.name, &full)?;
-    let routers = renderer.routers();
     let names: Vec<String> = sets.iter().map(|s| s.name.clone()).collect();
     let entry = applied::Entry {
         sets: names.clone(),
-        vars: vars.to_vec(),
+        vars: var_strings,
         partial: false,
     };
-    let base_plan = plan::Plan::load(&lab.build_dir(), routers)?;
-    let mut steps = plan::plan(&base_plan, step_args.batches(), &selection)?;
     // Steps, or a part of the lab: some routers get less than their full
     // config for a while, or for good.
     let partial = steps.len() > 1 || !selection.is_everything();
@@ -677,13 +760,6 @@ fn apply_sets<T: Tool>(
     }
 
     let start = std::time::Instant::now();
-    // The routers the steps touch.
-    let picked: Vec<usize> = steps
-        .iter()
-        .flat_map(|s| s.routers.iter().map(|(i, _)| *i))
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
     if !selection.is_everything() {
         println!(
             "only part of the lab: {} of {} routers; the others keep the routing they have",
@@ -691,8 +767,9 @@ fn apply_sets<T: Tool>(
             full.len()
         );
     }
-    let mut record = applied::Applied::load(&lab)?;
-    // Routers running other sets: their routing is cleared first.
+    // Routers running other sets: their routing is cleared first. (With
+    // --stack the new sets keep the old ones, so there is nothing to
+    // clear.)
     let to_clear: std::collections::BTreeSet<usize> = if in_place {
         Default::default()
     } else {
@@ -701,7 +778,7 @@ fn apply_sets<T: Tool>(
             .copied()
             .filter(|&i| {
                 record
-                    .get(router_name(routers, i))
+                    .get(router_name(&routers, i))
                     .is_some_and(|e| e.sets != entry.sets)
             })
             .collect()
@@ -710,7 +787,7 @@ fn apply_sets<T: Tool>(
         &lab,
         to_clear
             .iter()
-            .filter_map(|&i| record.get(router_name(routers, i))),
+            .filter_map(|&i| record.get(router_name(&routers, i))),
     );
 
     let mut todo = picked.len();
@@ -732,7 +809,7 @@ fn apply_sets<T: Tool>(
             .map(|(i, _)| *i)
             .collect();
         for &i in &done {
-            record.set(router_name(routers, i), Some(&entry));
+            record.set(router_name(&routers, i), Some(&entry));
         }
         record.save()?;
         if done.len() == picked.len() {
@@ -751,10 +828,10 @@ fn apply_sets<T: Tool>(
             steps.retain(|s| !s.routers.is_empty());
             todo -= done.len();
         }
-        // Routers already running these sets (on all links) only change (a
-        // knob or a template): one step for them, first, rather than taking
-        // routing off their links and putting it back. Unless steps were
-        // asked for.
+        // Routers whose current sets the new ones keep -- the same sets
+        // with new knobs, or a part of them with --stack: one step for
+        // them, first, rather than taking routing off their links and
+        // putting it back. Unless steps were asked for.
         if step_args.batches.is_none() && steps.len() > 1 {
             let changing: std::collections::BTreeSet<usize> = picked
                 .iter()
@@ -762,14 +839,22 @@ fn apply_sets<T: Tool>(
                 .filter(|i| !done.contains(i) && !to_clear.contains(i))
                 .filter(|&i| {
                     record
-                        .get(router_name(routers, i))
-                        .is_some_and(|e| e.sets == entry.sets && !e.partial)
+                        .get(router_name(&routers, i))
+                        .is_some_and(|e| !e.partial && e.stays_in(&entry.sets))
                 })
                 .collect();
             if !changing.is_empty() {
+                let part = changing
+                    .iter()
+                    .any(|&i| {
+                        record
+                            .get(router_name(&routers, i))
+                            .is_some_and(|e| e.sets != entry.sets)
+                    });
                 println!(
-                    "{} routers already run {}: changing them in one step ({})",
+                    "{} routers {} {}: changing them in one step ({})",
                     changing.len(),
+                    if part { "run a part of" } else { "already run" },
                     names.join(" + "),
                     if changing.len() == todo {
                         "--batches plan steps them".to_string()
@@ -827,21 +912,21 @@ fn apply_sets<T: Tool>(
         &lab,
         wait,
         control.step,
-        log_run(&names.join(" + "), vars, step_args, quiet),
+        log_run(&names.join(" + "), &entry.vars, step_args, quiet),
         record,
         base_plan.watch.clone(),
         clear_steps.len() + steps.len(),
     )?;
     let mut stopped = runner.run(
         &clear_steps,
-        routers,
+        &routers,
         &|i, links| base.render(i, &|_, iface| links.active(iface)),
         None,
     )?;
     if stopped.is_none() {
         stopped = runner.run(
             &steps,
-            routers,
+            &routers,
             &|i, links| renderer.render(i, &|_, iface| links.active(iface)),
             Some(&entry),
         )?;
@@ -850,9 +935,9 @@ fn apply_sets<T: Tool>(
     runner.finish(start, stopped)?;
     // Only when the whole lab has its routing and has settled.
     if !no_check && selection.is_everything() && settled {
-        print_reachability(routers, Family::V6);
-        if advertises_ipv4_loopbacks(routers, &full) {
-            print_reachability(routers, Family::V4);
+        print_reachability(&routers, Family::V6);
+        if advertises_ipv4_loopbacks(&routers, &full) {
+            print_reachability(&routers, Family::V4);
         }
     }
     Ok(())
@@ -1362,8 +1447,13 @@ pub fn main<T: Tool>() -> Result<()> {
             }
         }
 
-        Command::Routing(RoutingCommand::Render { lab, sets, vars }) => {
-            let (lab, rendered, names) = render_sets::<T>(&lab, &sets, &vars)?;
+        Command::Routing(RoutingCommand::Render {
+            lab,
+            sets,
+            vars,
+            stack,
+        }) => {
+            let (lab, rendered, names) = render_sets::<T>(&lab, &sets, &vars, stack)?;
             println!(
                 "wrote {} router configs ({names}) to {}",
                 rendered.len(),
@@ -1379,6 +1469,7 @@ pub fn main<T: Tool>() -> Result<()> {
             control,
             in_place,
             no_check,
+            stack,
         }) => apply_sets::<T>(
             &lab,
             &sets,
@@ -1388,6 +1479,7 @@ pub fn main<T: Tool>() -> Result<()> {
             in_place,
             no_check,
             T::HELP.clear,
+            stack,
         )?,
 
         Command::Routing(RoutingCommand::Clear {
@@ -1424,4 +1516,110 @@ pub fn main<T: Tool>() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lab with only the routing sets `a` and `b`: enough for
+    /// `resolve_stack`, which opens sets and reads build/applied.json.
+    fn lab_with_sets() -> (tempfile::TempDir, Lab) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().join("fake");
+        for name in ["a", "b"] {
+            let dir = root.join(routing::ROUTING_DIR).join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(routing::SET_FILE), "vars:\n  metric: 10\n").unwrap();
+        }
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        (
+            tmp,
+            Lab {
+                root,
+                name: "fake".into(),
+                settings: Default::default(),
+            },
+        )
+    }
+
+    fn entry(sets: &[&str], vars: &[&str]) -> applied::Entry {
+        applied::Entry {
+            sets: sets.iter().map(|s| s.to_string()).collect(),
+            vars: vars.iter().map(|v| v.to_string()).collect(),
+            partial: false,
+        }
+    }
+
+    fn names(sets: &[routing::RoutingSet]) -> Vec<&str> {
+        sets.iter().map(|s| s.name.as_str()).collect()
+    }
+
+    #[test]
+    fn resolve_stack_without_stack_is_a_pass_through() {
+        let (_tmp, lab) = lab_with_sets();
+        let mut record = applied::Applied::load(&lab).unwrap();
+        // Even with a record, without --stack the given sets and vars win.
+        record.set("r1", Some(&entry(&["a"], &["metric=5"])));
+        record.save().unwrap();
+        let (sets, _ov, vars) =
+            resolve_stack(&lab, &record, &["b".into()], &["metric=7".into()], false, &["r1"])
+                .unwrap();
+        assert_eq!(names(&sets), ["b"]);
+        assert_eq!(vars, ["metric=7"]);
+    }
+
+    #[test]
+    fn resolve_stack_adds_to_the_recorded_stack() {
+        let (_tmp, lab) = lab_with_sets();
+        let mut record = applied::Applied::load(&lab).unwrap();
+        record.set("r1", Some(&entry(&["a"], &["metric=5"])));
+        record.save().unwrap();
+        // The recorded sets first, the new ones after, knobs merged.
+        let (sets, _ov, vars) =
+            resolve_stack(&lab, &record, &["b".into()], &[], true, &["r1"]).unwrap();
+        assert_eq!(names(&sets), ["a", "b"]);
+        assert_eq!(vars, ["metric=5"]);
+        // A new value for the same knob wins.
+        let (sets, _ov, vars) =
+            resolve_stack(&lab, &record, &["b".into()], &["metric=7".into()], true, &["r1"])
+                .unwrap();
+        assert_eq!(names(&sets), ["a", "b"]);
+        assert_eq!(vars, ["metric=7"]);
+        // No new sets: the recorded stack as it is.
+        let (sets, _ov, vars) =
+            resolve_stack(&lab, &record, &[], &[], true, &["r1"]).unwrap();
+        assert_eq!(names(&sets), ["a"]);
+        assert_eq!(vars, ["metric=5"]);
+    }
+
+    #[test]
+    fn resolve_stack_refuses_to_misread_the_stack() {
+        let (_tmp, lab) = lab_with_sets();
+        let mut record = applied::Applied::load(&lab).unwrap();
+        record.set("r1", Some(&entry(&["a"], &[])));
+        record.set("r2", Some(&entry(&["b"], &[])));
+        record.save().unwrap();
+        // Routers running different stacks can't be stacked together.
+        let e = format!(
+            "{:#}",
+            resolve_stack(&lab, &record, &["a".into()], &[], true, &["r1", "r2"])
+                .err()
+                .unwrap()
+        );
+        assert!(e.contains("run different sets"), "{e}");
+        // A set already in the stack is kept where it is, not re-applied:
+        // the routers run a, asking for a + b gives a + b once.
+        let (sets, _ov, vars) =
+            resolve_stack(&lab, &record, &["a".into(), "b".into()], &[], true, &["r1"]).unwrap();
+        assert_eq!(names(&sets), ["a", "b"]);
+        assert_eq!(vars, Vec::<String>::new());
+        // A recorded knob no set of the merged stack has anymore is left
+        // out of the render (and of the record written back).
+        record.set("r1", Some(&entry(&["a"], &["old_knob=1"])));
+        record.save().unwrap();
+        let (_sets, _ov, vars) =
+            resolve_stack(&lab, &record, &["b".into()], &[], true, &["r1"]).unwrap();
+        assert_eq!(vars, Vec::<String>::new());
+    }
 }
